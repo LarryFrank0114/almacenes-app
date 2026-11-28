@@ -3,6 +3,7 @@ import '../styles/globals.css';
 import { ThemeProvider } from '../components/ThemeProvider';
 import { AuthProvider } from '../hooks/useAuth';
 import Navbar from '../components/ui/Navbar';
+import Jarvis from '../components/ui/Jarvis'; // ✅ Importamos JARVIS
 import { Toaster } from 'react-hot-toast';
 import '../utils/i18n';
 
@@ -33,6 +34,10 @@ function MyApp({ Component, pageProps }) {
           <main className="max-w-7xl mx-auto px-4 py-6">
             <Component {...pageProps} />
           </main>
+          
+          {/* ✅ JARVIS integrado aquí */}
+          <Jarvis />
+
           <Toaster 
             position="top-right"
             toastOptions={{
