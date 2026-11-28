@@ -32,13 +32,10 @@ export default async function handler(req, res) {
       return res.status(500).json({ error: 'Error al obtener almacenes: ' + almacenError.message });
     }
 
-    // Crear mapa de nombres a IDs (incluyendo espacios)
     const almacenMap = {};
     almacenes.forEach(a => {
       almacenMap[a.nombre.trim()] = a.id;
     });
-
-    console.log('📦 Almacenes disponibles:', Object.keys(almacenMap));
 
     // 2. Obtener TODOS los códigos existentes en la base de datos
     const { data: existingItems, error: existingError } = await supabase
@@ -49,21 +46,23 @@ export default async function handler(req, res) {
       return res.status(500).json({ error: 'Error al obtener códigos existentes: ' + existingError.message });
     }
 
-    // Crear un Set (conjunto) para búsquedas rápidas
+    // Convertir a Set para búsquedas rápidas
     const existingCodes = new Set(existingItems.map(item => item.codigo?.trim()));
 
-    // 3. Preparar productos con validación y separar duplicados
+    // 3. Preparar productos con validación
     const itemsToInsert = [];
     const errors = [];
     const warnings = [];
-    const observed = []; // ✅ Nueva lista para códigos duplicados
+    const observed = [];
+    
+    // ✅ NUEVO: Set para controlar duplicados DENTRO del mismo archivo
+    const seenCodes = new Set();
 
     for (let i = 0; i < products.length; i++) {
       const product = products[i];
       const rowNum = i + 2;
 
       try {
-        // ✅ LIMPIAR Y TRUNCAR CAMPOS (RESPETANDO TU EXCEL)
         const nombre = (product.nombre?.toString().trim() || '').substring(0, 500);
         const codigo = (product.codigo?.toString().trim() || '').substring(0, 100);
         const almacenNombre = product.almacen_nombre?.toString().trim() || '';
@@ -84,14 +83,18 @@ export default async function handler(req, res) {
           continue;
         }
 
-        // ✅ BUSCAR ALMACÉN (con tolerancia a espacios)
-        const almacenId = almacenMap[almacenNombre] || almacenMap[almacenNombre.trim()];
-        if (!almacenId) {
-          errors.push(`❌ Fila ${rowNum}: Almacén "${almacenNombre}" no encontrado`);
+        // ✅ NUEVO: Verificar duplicado DENTRO del mismo archivo
+        if (seenCodes.has(codigo)) {
+          observed.push({
+            fila: rowNum,
+            codigo: codigo,
+            nombre: nombre,
+            motivo: 'El código está duplicado en este mismo archivo Excel'
+          });
           continue;
         }
 
-        // ✅ VERIFICAR DUPLICADO EN LA BASE DE DATOS
+        // ✅ Verificar duplicado en la base de datos
         if (existingCodes.has(codigo)) {
           observed.push({
             fila: rowNum,
@@ -102,19 +105,24 @@ export default async function handler(req, res) {
           continue;
         }
 
-        // ✅ CATEGORÍA = PROVEEDOR (tal cual viene en tu Excel)
+        // Buscar almacén
+        const almacenId = almacenMap[almacenNombre] || almacenMap[almacenNombre.trim()];
+        if (!almacenId) {
+          errors.push(`❌ Fila ${rowNum}: Almacén "${almacenNombre}" no encontrado`);
+          continue;
+        }
+
+        // ... (resto de validaciones de campos)
         const categoria = product.categoria?.toString().trim() || null;
         const descripcion = product.descripcion?.toString().trim() || null;
         const unidad_medida = product.unidad_medida?.toString().trim() || 'unidad';
         const ubicacion = product.ubicacion?.toString().trim() || null;
 
-        // Truncar solo si excede límites
         const truncatedCategoria = categoria ? categoria.substring(0, 100) : null;
         const truncatedDescripcion = descripcion ? descripcion.substring(0, 2000) : null;
         const truncatedUnidad = unidad_medida.substring(0, 50);
         const truncatedUbicacion = ubicacion ? ubicacion.substring(0, 200) : null;
 
-        // ✅ VALIDAR NÚMEROS
         const stock = parseInt(product.stock) || 0;
         const precio = parseFloat(product.precio) || 0;
 
@@ -128,16 +136,9 @@ export default async function handler(req, res) {
           continue;
         }
 
-        // ✅ REGISTRAR ADVERTENCIAS (sin bloquear)
-        let warning = '';
-        if (product.categoria?.toString().trim()?.length > 100) {
-          warning += `categoría truncada (100 caracteres) `;
-        }
-
-        if (warning) {
-          warnings.push(`⚠️ Fila ${rowNum}: ${warning.trim()}`);
-        }
-
+        // ✅ Si llegó hasta aquí, es válido. Lo agregamos y lo marcamos como "visto".
+        seenCodes.add(codigo);
+        
         itemsToInsert.push({
           nombre: nombre,
           codigo: codigo,
@@ -158,10 +159,6 @@ export default async function handler(req, res) {
       }
     }
 
-    console.log(`📦 ${itemsToInsert.length} productos válidos de ${products.length} totales`);
-    console.log(`⚠️ ${observed.length} productos observados por código duplicado`);
-    console.log(`⚠️ ${warnings.length} advertencias`);
-
     if (itemsToInsert.length === 0) {
       return res.status(200).json({
         success: true,
@@ -169,7 +166,7 @@ export default async function handler(req, res) {
         inserted: 0,
         errors: errors,
         warnings: warnings,
-        observed: observed, // ✅ Devolver observados aunque no haya válidos
+        observed: observed,
         message: 'No hay productos válidos para insertar'
       });
     }
@@ -181,19 +178,15 @@ export default async function handler(req, res) {
       chunks.push(itemsToInsert.slice(i, i + CHUNK_SIZE));
     }
 
-    console.log(`📦 Dividiendo en ${chunks.length} lotes de ${CHUNK_SIZE} productos`);
-
     let inserted = 0;
     let chunkErrors = [];
 
     for (let i = 0; i < chunks.length; i++) {
       const chunk = chunks[i];
-      console.log(`📤 Subiendo lote ${i + 1}/${chunks.length} (${chunk.length} productos)...`);
-
       try {
         const { data, error } = await supabase
           .from('items')
-          .insert(chunk); // ✅ Usamos insert en lugar de upsert porque ya filtramos duplicados
+          .insert(chunk);
 
         if (error) {
           chunkErrors.push(`❌ Lote ${i + 1}: ${error.message}`);
@@ -201,8 +194,6 @@ export default async function handler(req, res) {
         }
 
         inserted += chunk.length;
-        console.log(`✅ Lote ${i + 1} completado (${chunk.length} productos)`);
-
       } catch (error) {
         chunkErrors.push(`❌ Lote ${i + 1}: ${error.message}`);
       }
@@ -217,7 +208,7 @@ export default async function handler(req, res) {
       inserted: inserted,
       errors: allErrors,
       warnings: warnings,
-      observed: observed, // ✅ Devolver la lista de observados
+      observed: observed,
       chunks: chunks.length,
       message: `${inserted} de ${itemsToInsert.length} productos insertados correctamente`
     });
