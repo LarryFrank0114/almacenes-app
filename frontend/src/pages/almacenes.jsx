@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { warehouseService } from '../services/api';
+import { warehouseService, itemService } from '../services/api'; // ✅ Agregamos itemService
 import { useAuth } from '../hooks/useAuth';
 import { uploadImage, deleteImage } from '../services/storage';
 import toast from 'react-hot-toast';
+import * as XLSX from 'xlsx'; // ✅ Para Excel
 import { 
   FiPlus, 
   FiEdit2, 
@@ -20,7 +21,8 @@ import {
   FiHome,
   FiLoader,
   FiEye,
-  FiLock
+  FiLock,
+  FiDownload // ✅ NUEVO ICONO
 } from 'react-icons/fi';
 import dynamic from 'next/dynamic';
 
@@ -84,6 +86,54 @@ export default function Almacenes() {
     }
   };
 
+  // ✅ NUEVA FUNCIÓN: Descargar Stock en Excel
+  const handleDownloadStock = async (warehouse) => {
+    try {
+      toast.loading('Generando Excel...', { id: 'excel-almacen' });
+
+      const res = await itemService.getAll({ 
+        almacen_id: warehouse.id, 
+        limit: 10000 
+      });
+      
+      const items = Array.isArray(res.data) ? res.data : (res.data?.data || []);
+
+      if (items.length === 0) {
+        toast.error('No hay productos en este almacén', { id: 'excel-almacen' });
+        return;
+      }
+
+      const dataToExport = items.map((item) => ({
+        'Código': item.codigo,
+        'Producto': item.nombre,
+        'Categoría': item.categoria || '—',
+        'Descripción': item.descripcion || '—',
+        'Stock': item.stock,
+        'Unidad': item.unidad_medida || 'und',
+        'Precio S/': Number(item.precio || 0).toFixed(2),
+        'Ubicación': item.ubicacion || '—',
+      }));
+
+      const ws = XLSX.utils.json_to_sheet(dataToExport);
+      ws['!cols'] = [
+        { wch: 15 }, { wch: 40 }, { wch: 20 }, { wch: 30 },
+        { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 20 }
+      ];
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Stock');
+
+      const fecha = new Date().toISOString().split('T')[0];
+      const nombreArchivo = `Stock_${warehouse.nombre.replace(/\s+/g, '_')}_${fecha}.xlsx`;
+      XLSX.writeFile(wb, nombreArchivo);
+
+      toast.success(`✅ Excel de "${warehouse.nombre}" generado`, { id: 'excel-almacen' });
+    } catch (error) {
+      console.error('Error al descargar stock:', error);
+      toast.error('❌ Error al generar el Excel', { id: 'excel-almacen' });
+    }
+  };
+
   const handleImageChange = (e) => {
     const file = e.target.files[0];
     if (file) {
@@ -106,7 +156,6 @@ export default function Almacenes() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     
-    // ✅ Verificar permisos (solo admin puede gestionar almacenes)
     if (!canManageWarehouses()) {
       toast.error('❌ Solo administradores pueden gestionar almacenes');
       return;
@@ -173,7 +222,6 @@ export default function Almacenes() {
   };
 
   const handleDelete = async (id) => {
-    // ✅ Verificar permisos (solo admin puede eliminar)
     if (!canManageWarehouses()) {
       toast.error('❌ Solo administradores pueden eliminar almacenes');
       return;
@@ -211,7 +259,6 @@ export default function Almacenes() {
   };
 
   const handleEdit = (warehouse) => {
-    // ✅ Verificar permisos (solo admin puede editar)
     if (!canManageWarehouses()) {
       toast.error('❌ Solo administradores pueden editar almacenes');
       return;
@@ -254,7 +301,6 @@ export default function Almacenes() {
             {t('warehouses.subtitle') || 'Gestiona tus almacenes'}
           </p>
         </div>
-        {/* ✅ Solo mostrar botón "Agregar" si puede gestionar almacenes */}
         {canManageWarehouses() && (
           <button
             onClick={() => {
@@ -270,7 +316,6 @@ export default function Almacenes() {
         )}
       </div>
 
-      {/* ✅ Aviso para no-admins */}
       {!canManageWarehouses() && (
         <div className="glass rounded-2xl p-4 border border-yellow-500/30 bg-yellow-500/10 flex items-center gap-3">
           <FiLock className="w-5 h-5 text-yellow-400" />
@@ -373,7 +418,6 @@ export default function Almacenes() {
                   </div>
                 )}
                 
-                {/* ✅ CONTADOR DE ITEMS CON COLOR VISIBLE */}
                 <div className="absolute top-3 right-3">
                   <span className="bg-black/70 text-white px-3 py-1 rounded-full text-xs font-semibold backdrop-blur-sm border border-white/20">
                     {warehouse.items_count || 0} items
@@ -412,29 +456,33 @@ export default function Almacenes() {
                   </div>
                 </div>
 
-                {/* ✅ Solo mostrar botones de acción si puede gestionar almacenes */}
-                {canManageWarehouses() ? (
-                  <div className="mt-4 flex gap-2">
-                    <button onClick={() => handleEdit(warehouse)} className="flex-1 px-3 py-2 rounded-xl glass text-neon-blue border border-neon-blue/30 hover:border-neon-blue/60 transition-all flex items-center justify-center gap-2 text-sm">
-                      <FiEdit2 className="w-4 h-4" /> Editar
-                    </button>
-                    <button onClick={() => handleDelete(warehouse.id)} className="flex-1 px-3 py-2 rounded-xl glass text-neon-pink border border-neon-pink/30 hover:border-neon-pink/60 transition-all flex items-center justify-center gap-2 text-sm">
-                      <FiTrash2 className="w-4 h-4" /> Eliminar
-                    </button>
-                  </div>
-                ) : (
-                  <div className="mt-4 flex items-center justify-center gap-2 text-gray-500 text-xs py-2">
-                    <FiEye className="w-4 h-4" />
-                    Solo lectura
-                  </div>
-                )}
+                <div className="mt-4 flex gap-2">
+                  {/* ✅ NUEVO BOTÓN DE DESCARGA */}
+                  <button 
+                    onClick={() => handleDownloadStock(warehouse)} 
+                    className="flex-1 px-3 py-2 rounded-xl glass text-neon-green border border-neon-green/30 hover:border-neon-green/60 transition-all flex items-center justify-center gap-2 text-sm" 
+                    title="Descargar stock en Excel"
+                  >
+                    <FiDownload className="w-4 h-4" /> Stock
+                  </button>
+
+                  {canManageWarehouses() && (
+                    <>
+                      <button onClick={() => handleEdit(warehouse)} className="flex-1 px-3 py-2 rounded-xl glass text-neon-blue border border-neon-blue/30 hover:border-neon-blue/60 transition-all flex items-center justify-center gap-2 text-sm">
+                        <FiEdit2 className="w-4 h-4" /> Editar
+                      </button>
+                      <button onClick={() => handleDelete(warehouse.id)} className="flex-1 px-3 py-2 rounded-xl glass text-neon-pink border border-neon-pink/30 hover:border-neon-pink/60 transition-all flex items-center justify-center gap-2 text-sm">
+                        <FiTrash2 className="w-4 h-4" /> Eliminar
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
             </div>
           ))
         )}
       </div>
 
-      {/* ✅ MAPA CON ESTRUCTURA CORRECTA */}
       {warehouses.some(w => w.latitud && w.longitud) && (
         <div className="mt-8">
           <h2 className="text-xl font-semibold text-white mb-4 flex items-center gap-2">
