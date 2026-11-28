@@ -28,7 +28,6 @@ export async function actionStockProducto({ producto }) {
       };
     }
 
-    // Múltiples coincidencias
     return {
       text: responses.stockProductoMultiples({ producto, count: data.length }),
       route: `/productos?search=${encodeURIComponent(producto)}`,
@@ -99,8 +98,6 @@ export async function actionMovimientosCategoria({ categoria }) {
     });
     const movimientos = res.data?.data || [];
 
-    // Filtrar por categoría (la respuesta del backend incluye item_nombre, pero no categoria;
-    // así que cruzamos con /items para obtener la categoría)
     const itemsRes = await itemService.getAll({ limit: 5000 });
     const allItems = Array.isArray(itemsRes.data) ? itemsRes.data : (itemsRes.data?.data || []);
     const categoriaNorm = categoria.toLowerCase();

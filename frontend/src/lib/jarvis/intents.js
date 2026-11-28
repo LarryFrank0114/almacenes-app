@@ -6,7 +6,7 @@ function normalize(text) {
   return text
     .toLowerCase()
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '') // quita tildes
+    .replace(/[\u0300-\u036f]/g, '')
     .replace(/[¿?¡!.,;:]/g, '')
     .trim();
 }
@@ -33,7 +33,7 @@ export function parseCommand(rawText) {
     return { intent: 'TOTAL_PRODUCTOS', entities: {} };
   }
 
-  // 3) Movimientos por categoría (⭐ NUEVO)
+  // 3) Movimientos por categoría
   // Ej: "de la categoria diario dictame los cambios realizados"
   const categoriaMatch = text.match(/categoria\s+["']?([a-z0-9\s\-_]+?)["']?(?:\s|$|,|\.|dictame|dime|muestra|lista)/);
   if (categoriaMatch && (text.includes('movimiento') || text.includes('cambio') || text.includes('cambios'))) {
@@ -77,7 +77,7 @@ export function parseCommand(rawText) {
   if (text.includes('auditoria')) {
     return { intent: 'NAV', entities: { route: '/auditoria', response: 'Abriendo el historial de auditoría.' } };
   }
-  if (text.includes('hola') || text.includes('hey') || text.includes('buenos dias') || text.includes('buenas tardes')) {
+  if (text.includes('hola') || text.includes('hey') || text.includes('buenos dias') || text.includes('buenas tardes') || text.includes('buenas noches')) {
     return { intent: 'SALUDO', entities: {} };
   }
 

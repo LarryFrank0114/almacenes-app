@@ -35,10 +35,23 @@ export default function Jarvis() {
         addMessage('Sistema', 'Escuchando...');
       },
       onResult: async (event) => {
-        const text = event.results[0][0].transcript;
+        // ✅ NUEVO: probar todas las alternativas hasta encontrar una que matchee
+        const alternatives = Array.from(event.results[0]).map(r => r.transcript);
+        const text = alternatives[0];
         setTranscript(text);
         addMessage('Tú', text);
-        await handleCommand(text);
+
+        let parsed = null;
+        for (const alt of alternatives) {
+          const p = parseCommand(alt);
+          if (p.intent !== 'UNKNOWN') {
+            parsed = { ...p, originalText: alt };
+            break;
+          }
+        }
+        if (!parsed) parsed = { intent: 'UNKNOWN', entities: {} };
+
+        await handleCommand(text, parsed);
       },
       onError: (event) => {
         console.error('Error de reconocimiento:', event.error);
@@ -49,10 +62,10 @@ export default function Jarvis() {
     });
   }, [addMessage]);
 
-  const handleCommand = async (text) => {
+  const handleCommand = async (text, parsed = null) => {
     if (isProcessing) return;
     setIsProcessing(true);
-    const { intent, entities } = parseCommand(text);
+    const { intent, entities } = parsed || parseCommand(text);
     let result = { text: '', route: '' };
 
     try {
@@ -115,6 +128,17 @@ export default function Jarvis() {
     }
   };
 
+  // ✅ NUEVO: envío de comando por texto (útil de noche)
+  const handleTextSubmit = (e) => {
+    e.preventDefault();
+    const input = e.target.elements.cmd;
+    const val = input.value.trim();
+    if (!val) return;
+    addMessage('Tú', val);
+    handleCommand(val);
+    input.value = '';
+  };
+
   return (
     <>
       <button
@@ -140,7 +164,7 @@ export default function Jarvis() {
           <div className="flex-1 p-4 overflow-y-auto space-y-3">
             {messages.length === 0 && (
               <p className="text-gray-400 text-sm text-center">
-                Presiona el micrófono y habla...
+                Presiona el micrófono y habla, o escribe un comando abajo...
               </p>
             )}
             {messages.map((msg) => (
@@ -155,6 +179,22 @@ export default function Jarvis() {
                 </div>
               </div>
             ))}
+          </div>
+
+          {/* ✅ NUEVO: input de texto manual */}
+          <div className="px-4 pb-2">
+            <form onSubmit={handleTextSubmit} className="flex gap-2">
+              <input
+                name="cmd"
+                type="text"
+                placeholder="Escribe un comando..."
+                className="input-glass flex-1 text-sm"
+                autoComplete="off"
+              />
+              <button type="submit" className="px-3 py-2 rounded-xl bg-neon-blue/20 text-neon-blue text-sm hover:bg-neon-blue/30 transition-colors">
+                Enviar
+              </button>
+            </form>
           </div>
 
           <div className="p-4 border-t border-white/10 bg-black/40 flex justify-center">
