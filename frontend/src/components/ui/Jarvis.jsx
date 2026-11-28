@@ -1,9 +1,19 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import { FiMic, FiMicOff, FiX } from 'react-icons/fi';
-import toast from 'react-hot-toast';
+import { speak, setupRecognition } from '../../lib/jarvis/speech';
+import { parseCommand } from '../../lib/jarvis/intents';
+import {
+  actionStockProducto,
+  actionTotalProductos,
+  actionMovimientosHoy,
+  actionStockBajo,
+  actionMovimientosCategoria,
+  actionNav,
+  actionSaludo,
+} from '../../lib/jarvis/actions';
 
 export default function Jarvis() {
   const router = useRouter();
@@ -11,101 +21,81 @@ export default function Jarvis() {
   const [isOpen, setIsOpen] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [messages, setMessages] = useState([]);
+  const [isProcessing, setIsProcessing] = useState(false);
   const recognitionRef = useRef(null);
 
-  // Inicializar el reconocimiento de voz
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (SpeechRecognition) {
-        recognitionRef.current = new SpeechRecognition();
-        recognitionRef.current.continuous = false;
-        recognitionRef.current.interimResults = false;
-        recognitionRef.current.lang = 'es-PE'; // Español de Perú (puedes cambiarlo a 'en-GB' para inglés británico)
-
-        recognitionRef.current.onstart = () => {
-          setIsListening(true);
-          addMessage('Sistema', 'Escuchando...');
-        };
-
-        recognitionRef.current.onresult = (event) => {
-          const text = event.results[0][0].transcript;
-          setTranscript(text);
-          addMessage('Tú', text);
-          processCommand(text.toLowerCase());
-        };
-
-        recognitionRef.current.onerror = (event) => {
-          console.error('Error de reconocimiento:', event.error);
-          setIsListening(false);
-          addMessage('Sistema', `Error: ${event.error}`);
-        };
-
-        recognitionRef.current.onend = () => {
-          setIsListening(false);
-        };
-      } else {
-        console.warn('El navegador no soporta reconocimiento de voz.');
-      }
-    }
+  const addMessage = useCallback((sender, text) => {
+    setMessages(prev => [...prev, { sender, text, id: Date.now() + Math.random() }]);
   }, []);
 
-  const addMessage = (sender, text) => {
-    setMessages((prev) => [...prev, { sender, text, id: Date.now() }]);
-  };
+  useEffect(() => {
+    recognitionRef.current = setupRecognition({
+      onStart: () => {
+        setIsListening(true);
+        addMessage('Sistema', 'Escuchando...');
+      },
+      onResult: async (event) => {
+        const text = event.results[0][0].transcript;
+        setTranscript(text);
+        addMessage('Tú', text);
+        await handleCommand(text);
+      },
+      onError: (event) => {
+        console.error('Error de reconocimiento:', event.error);
+        setIsListening(false);
+        addMessage('Sistema', `Error: ${event.error}`);
+      },
+      onEnd: () => setIsListening(false),
+    });
+  }, [addMessage]);
 
-  const speak = (text) => {
-    if ('speechSynthesis' in window) {
-      const utterance = new SpeechSynthesisUtterance(text);
-      
-      // Buscar una voz en español o inglés británico que suene elegante
-      const voices = window.speechSynthesis.getVoices();
-      let selectedVoice = voices.find(v => v.lang === 'es-ES' && v.name.includes('Google'));
-      if (!selectedVoice) selectedVoice = voices.find(v => v.lang === 'es-ES');
-      if (!selectedVoice) selectedVoice = voices.find(v => v.lang === 'en-GB'); // JARVIS original
-      if (!selectedVoice) selectedVoice = voices[0];
-      
-      if (selectedVoice) utterance.voice = selectedVoice;
-      utterance.rate = 1.0;
-      utterance.pitch = 0.9; // Un tono un poco más grave para sonar como JARVIS
-      
-      window.speechSynthesis.speak(utterance);
+  const handleCommand = async (text) => {
+    if (isProcessing) return;
+    setIsProcessing(true);
+    const { intent, entities } = parseCommand(text);
+    let result = { text: '', route: '' };
+
+    try {
+      switch (intent) {
+        case 'STOCK_PRODUCTO':
+          result = await actionStockProducto(entities);
+          break;
+        case 'TOTAL_PRODUCTOS':
+          result = await actionTotalProductos();
+          break;
+        case 'MOVIMIENTOS_HOY':
+          result = await actionMovimientosHoy();
+          break;
+        case 'STOCK_BAJO':
+          result = await actionStockBajo();
+          break;
+        case 'MOVIMIENTOS_CATEGORIA':
+          result = await actionMovimientosCategoria(entities);
+          break;
+        case 'NAV':
+          result = actionNav(entities);
+          break;
+        case 'SALUDO':
+          result = actionSaludo();
+          break;
+        default:
+          result = {
+            text: 'Lo siento, no he entendido el comando. Puede decirme: "stock de cemento", "cuántos productos hay", "movimientos de hoy", o "de la categoría diario dictame los cambios".',
+          };
+      }
+    } catch (e) {
+      console.error(e);
+      result = { text: 'Lo siento, señor. Ocurrió un error al consultar los datos.' };
     }
-  };
 
-  const processCommand = (command) => {
-    let response = '';
-    let route = '';
+    addMessage('Jarvis', result.text);
+    speak(result.text);
 
-    if (command.includes('producto') || command.includes('inventario')) {
-      route = '/productos';
-      response = 'Abriendo el módulo de productos, señor.';
-    } else if (command.includes('movimiento') || command.includes('entrada') || command.includes('salida')) {
-      route = '/movimientos';
-      response = 'Accediendo al registro de movimientos.';
-    } else if (command.includes('almacén') || command.includes('almacen')) {
-      route = '/almacenes';
-      response = 'Mostrando la gestión de almacenes.';
-    } else if (command.includes('dashboard') || command.includes('inicio') || command.includes('resumen')) {
-      route = '/';
-      response = 'Volviendo al panel principal.';
-    } else if (command.includes('auditoría') || command.includes('auditoria')) {
-      route = '/auditoria';
-      response = 'Abriendo el historial de auditoría.';
-    } else if (command.includes('hola') || command.includes('hey')) {
-      response = 'Hola, señor. ¿En qué puedo ayudarle hoy?';
-    } else {
-      response = 'Lo siento, no he entendido el comando. Intente con "ir a productos" o "ir a movimientos".';
+    if (result.route) {
+      setTimeout(() => router.push(result.route), 1500);
     }
 
-    addMessage('Jarvis', response);
-    speak(response);
-
-    if (route) {
-      setTimeout(() => {
-        router.push(route);
-      }, 1500); // Esperar un poco antes de redirigir
-    }
+    setIsProcessing(false);
   };
 
   const startListening = () => {
@@ -127,7 +117,6 @@ export default function Jarvis() {
 
   return (
     <>
-      {/* Botón flotante */}
       <button
         onClick={() => setIsOpen(!isOpen)}
         className="fixed bottom-6 right-6 z-50 p-4 rounded-full bg-gradient-to-r from-neon-blue to-neon-pink text-white shadow-lg hover:scale-110 transition-transform"
@@ -136,10 +125,8 @@ export default function Jarvis() {
         <FiMic className="w-6 h-6" />
       </button>
 
-      {/* Panel de Chat */}
       {isOpen && (
         <div className="fixed bottom-24 right-6 z-50 w-80 md:w-96 glass rounded-2xl border border-neon-blue/30 shadow-2xl overflow-hidden flex flex-col max-h-[500px]">
-          {/* Header */}
           <div className="flex justify-between items-center p-4 border-b border-white/10 bg-black/40">
             <h3 className="text-white font-semibold flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-neon-green animate-pulse"></span>
@@ -150,16 +137,17 @@ export default function Jarvis() {
             </button>
           </div>
 
-          {/* Historial de mensajes */}
           <div className="flex-1 p-4 overflow-y-auto space-y-3">
             {messages.length === 0 && (
-              <p className="text-gray-400 text-sm text-center">Presiona el micrófono y habla...</p>
+              <p className="text-gray-400 text-sm text-center">
+                Presiona el micrófono y habla...
+              </p>
             )}
             {messages.map((msg) => (
               <div key={msg.id} className={`flex ${msg.sender === 'Tú' ? 'justify-end' : 'justify-start'}`}>
                 <div className={`p-2 rounded-lg text-sm max-w-[80%] ${
-                  msg.sender === 'Tú' 
-                    ? 'bg-neon-blue/20 text-white' 
+                  msg.sender === 'Tú'
+                    ? 'bg-neon-blue/20 text-white'
                     : 'bg-white/10 text-gray-300'
                 }`}>
                   <p className="text-xs text-gray-500 mb-1">{msg.sender}</p>
@@ -169,14 +157,16 @@ export default function Jarvis() {
             ))}
           </div>
 
-          {/* Controles */}
           <div className="p-4 border-t border-white/10 bg-black/40 flex justify-center">
             <button
               onClick={isListening ? stopListening : startListening}
+              disabled={isProcessing}
               className={`p-4 rounded-full transition-all ${
-                isListening 
-                  ? 'bg-red-500/20 text-red-400 animate-pulse' 
-                  : 'bg-neon-blue/20 text-neon-blue hover:bg-neon-blue/30'
+                isListening
+                  ? 'bg-red-500/20 text-red-400 animate-pulse'
+                  : isProcessing
+                    ? 'bg-gray-700/50 text-gray-500 cursor-wait'
+                    : 'bg-neon-blue/20 text-neon-blue hover:bg-neon-blue/30'
               }`}
             >
               {isListening ? <FiMicOff className="w-8 h-8" /> : <FiMic className="w-8 h-8" />}

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
+import { useRouter } from 'next/router'; // ✅ NUEVO
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../hooks/useAuth';
 import toast from 'react-hot-toast';
@@ -17,6 +18,7 @@ const PAGE_SIZE = 50;
 export default function Productos() {
   const { t } = useTranslation();
   const { canEdit, canDelete, canCreate } = useAuth();
+  const router = useRouter(); // ✅ NUEVO
   
   const [items, setItems] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
@@ -57,6 +59,14 @@ export default function Productos() {
     fetchWarehouses();
     fetchCategorias();
   }, []);
+
+  // ✅ NUEVO: Leer ?search= de la URL (para JARVIS)
+  useEffect(() => {
+    if (router.isReady && router.query.search) {
+      setSearchTerm(String(router.query.search));
+      setCurrentPage(1);
+    }
+  }, [router.isReady, router.query.search]);
 
   useEffect(() => {
     fetchItems();
