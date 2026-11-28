@@ -90,6 +90,7 @@ export const movimientoService = {
   getAll: (params) => api.get('/movimientos/', { params }),
   getById: (id) => api.get(`/movimientos/${id}/`),
   create: (data) => api.post('/movimientos/', data),
+  update: (id, data) => api.put(`/movimientos/${id}/`, data), // ✅ NUEVO MÉTODO
   delete: (id) => api.delete(`/movimientos/${id}/`),
 };
 
