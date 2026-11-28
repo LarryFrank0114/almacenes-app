@@ -52,3 +52,16 @@ class MovimientoResponse(BaseModel):
     
     class Config:
         from_attributes = True
+
+# ============================================
+# ACTUALIZACIÓN DE MOVIMIENTO (NUEVO)
+# ============================================
+class MovimientoUpdate(BaseModel):
+    tipo: Optional[str] = None
+    fecha: Optional[date] = None
+    numero_documento: Optional[str] = None
+    proveedor: Optional[str] = None
+    destino: Optional[str] = None
+    observacion: Optional[str] = None
+    usuario_email: Optional[str] = None
+    detalles: Optional[List[MovimientoDetalleCreate]] = None
