@@ -46,7 +46,6 @@ export default async function handler(req, res) {
       return res.status(500).json({ error: 'Error al obtener códigos existentes: ' + existingError.message });
     }
 
-    // Convertir a Set para búsquedas rápidas
     const existingCodes = new Set(existingItems.map(item => item.codigo?.trim()));
 
     // 3. Preparar productos con validación
@@ -54,8 +53,6 @@ export default async function handler(req, res) {
     const errors = [];
     const warnings = [];
     const observed = [];
-    
-    // ✅ NUEVO: Set para controlar duplicados DENTRO del mismo archivo
     const seenCodes = new Set();
 
     for (let i = 0; i < products.length; i++) {
@@ -67,52 +64,23 @@ export default async function handler(req, res) {
         const codigo = (product.codigo?.toString().trim() || '').substring(0, 100);
         const almacenNombre = product.almacen_nombre?.toString().trim() || '';
 
-        // Validar campos requeridos
-        if (!nombre) {
-          errors.push(`❌ Fila ${rowNum}: Falta "nombre"`);
-          continue;
-        }
+        if (!nombre) { errors.push(`❌ Fila ${rowNum}: Falta "nombre"`); continue; }
+        if (!codigo) { errors.push(`❌ Fila ${rowNum}: Falta "codigo"`); continue; }
+        if (!almacenNombre) { errors.push(`❌ Fila ${rowNum}: Falta "almacen_nombre"`); continue; }
 
-        if (!codigo) {
-          errors.push(`❌ Fila ${rowNum}: Falta "codigo"`);
-          continue;
-        }
-
-        if (!almacenNombre) {
-          errors.push(`❌ Fila ${rowNum}: Falta "almacen_nombre"`);
-          continue;
-        }
-
-        // ✅ NUEVO: Verificar duplicado DENTRO del mismo archivo
         if (seenCodes.has(codigo)) {
-          observed.push({
-            fila: rowNum,
-            codigo: codigo,
-            nombre: nombre,
-            motivo: 'El código está duplicado en este mismo archivo Excel'
-          });
+          observed.push({ fila: rowNum, codigo: codigo, nombre: nombre, motivo: 'El código está duplicado en este mismo archivo Excel' });
           continue;
         }
 
-        // ✅ Verificar duplicado en la base de datos
         if (existingCodes.has(codigo)) {
-          observed.push({
-            fila: rowNum,
-            codigo: codigo,
-            nombre: nombre,
-            motivo: 'El código ya existe en la base de datos'
-          });
+          observed.push({ fila: rowNum, codigo: codigo, nombre: nombre, motivo: 'El código ya existe en la base de datos' });
           continue;
         }
 
-        // Buscar almacén
         const almacenId = almacenMap[almacenNombre] || almacenMap[almacenNombre.trim()];
-        if (!almacenId) {
-          errors.push(`❌ Fila ${rowNum}: Almacén "${almacenNombre}" no encontrado`);
-          continue;
-        }
+        if (!almacenId) { errors.push(`❌ Fila ${rowNum}: Almacén "${almacenNombre}" no encontrado`); continue; }
 
-        // ... (resto de validaciones de campos)
         const categoria = product.categoria?.toString().trim() || null;
         const descripcion = product.descripcion?.toString().trim() || null;
         const unidad_medida = product.unidad_medida?.toString().trim() || 'unidad';
@@ -126,19 +94,11 @@ export default async function handler(req, res) {
         const stock = parseInt(product.stock) || 0;
         const precio = parseFloat(product.precio) || 0;
 
-        if (isNaN(stock) || stock < 0) {
-          errors.push(`❌ Fila ${rowNum}: "stock" inválido (${product.stock})`);
-          continue;
-        }
+        if (isNaN(stock) || stock < 0) { errors.push(`❌ Fila ${rowNum}: "stock" inválido (${product.stock})`); continue; }
+        if (isNaN(precio) || precio < 0) { errors.push(`❌ Fila ${rowNum}: "precio" inválido (${product.precio})`); continue; }
 
-        if (isNaN(precio) || precio < 0) {
-          errors.push(`❌ Fila ${rowNum}: "precio" inválido (${product.precio})`);
-          continue;
-        }
-
-        // ✅ Si llegó hasta aquí, es válido. Lo agregamos y lo marcamos como "visto".
         seenCodes.add(codigo);
-        
+
         itemsToInsert.push({
           nombre: nombre,
           codigo: codigo,
@@ -161,12 +121,8 @@ export default async function handler(req, res) {
 
     if (itemsToInsert.length === 0) {
       return res.status(200).json({
-        success: true,
-        total: products.length,
-        inserted: 0,
-        errors: errors,
-        warnings: warnings,
-        observed: observed,
+        success: true, total: products.length, inserted: 0,
+        errors, warnings, observed,
         message: 'No hay productos válidos para insertar'
       });
     }
@@ -184,16 +140,29 @@ export default async function handler(req, res) {
     for (let i = 0; i < chunks.length; i++) {
       const chunk = chunks[i];
       try {
+        // ✅ CAMBIO CLAVE: Usar .upsert con ignoreDuplicates para que no falle si hay colisión
         const { data, error } = await supabase
           .from('items')
-          .insert(chunk);
+          .upsert(chunk, { 
+            onConflict: 'codigo', 
+            ignoreDuplicates: true 
+          });
 
         if (error) {
-          chunkErrors.push(`❌ Lote ${i + 1}: ${error.message}`);
-          continue;
+          // Si falla, intentamos insertar uno por uno para que los errores no tumben el lote
+          console.warn(`⚠️ Lote ${i + 1} falló en bloque, intentando uno por uno...`);
+          for (const item of chunk) {
+            const { error: singleError } = await supabase.from('items').insert(item);
+            if (singleError) {
+              chunkErrors.push(`❌ Producto ${item.codigo}: ${singleError.message}`);
+            } else {
+              inserted++;
+            }
+          }
+        } else {
+          inserted += chunk.length;
+          console.log(`✅ Lote ${i + 1} completado (${chunk.length} productos)`);
         }
-
-        inserted += chunk.length;
       } catch (error) {
         chunkErrors.push(`❌ Lote ${i + 1}: ${error.message}`);
       }
