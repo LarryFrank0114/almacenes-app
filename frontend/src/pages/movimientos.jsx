@@ -5,10 +5,11 @@ import { useTranslation } from 'react-i18next';
 import { itemService, warehouseService, movimientoService } from '../services/api';
 import { useAuth } from '../hooks/useAuth';
 import toast from 'react-hot-toast';
+import * as XLSX from 'xlsx'; // ✅ NUEVO: Para exportar a Excel
 import {
   FiPlus, FiMinus, FiPackage, FiClock, FiTrash2, FiX,
   FiCalendar, FiFileText, FiTruck, FiUser, FiChevronLeft,
-  FiChevronRight, FiRefreshCw, FiSearch, FiEye
+  FiChevronRight, FiRefreshCw, FiSearch, FiEye, FiDownload // ✅ NUEVO: FiDownload
 } from 'react-icons/fi';
 
 const PAGE_SIZE = 20;
@@ -117,6 +118,72 @@ export default function Movimientos() {
   }, [currentPage, filtros]);
 
   // ============================================
+  // ✅ NUEVO: EXPORTAR MOVIMIENTOS A EXCEL
+  // ============================================
+  const exportToExcel = async () => {
+    try {
+      toast.loading('Generando Excel...', { id: 'excel-toast' });
+      
+      // Traer todos los movimientos con los filtros actuales (sin paginación)
+      const params = { skip: 0, limit: 10000 };
+      if (filtros.tipo) params.tipo = filtros.tipo;
+      if (filtros.fecha_desde) params.fecha_desde = filtros.fecha_desde;
+      if (filtros.fecha_hasta) params.fecha_hasta = filtros.fecha_hasta;
+      if (filtros.search) params.search = filtros.search;
+
+      const res = await movimientoService.getAll(params);
+      const allMovimientos = res.data.data || [];
+
+      if (allMovimientos.length === 0) {
+        toast.error('No hay movimientos para exportar con los filtros actuales', { id: 'excel-toast' });
+        return;
+      }
+
+      // Aplanar los datos: un renglón por cada producto del movimiento
+      const rows = [];
+      allMovimientos.forEach(mov => {
+        mov.detalles.forEach(det => {
+          rows.push({
+            'ID Movimiento': mov.id,
+            'Tipo': mov.tipo === 'entrada' ? 'Entrada' : 'Salida',
+            'Fecha': mov.fecha,
+            'N° Documento': mov.numero_documento || '—',
+            'Proveedor': mov.proveedor || '—',
+            'Destino': mov.destino || '—',
+            'Observación': mov.observacion || '—',
+            'Usuario': mov.usuario_email || '—',
+            'Código Producto': det.item_codigo || '—',
+            'Producto': det.item_nombre || `ID ${det.item_id}`,
+            'Cantidad': det.cantidad,
+            'Stock Anterior': det.stock_anterior,
+            'Stock Nuevo': det.stock_nuevo,
+          });
+        });
+      });
+
+      // Crear el libro de Excel
+      const ws = XLSX.utils.json_to_sheet(rows);
+      ws['!cols'] = [
+        { wch: 12 }, { wch: 8 }, { wch: 12 }, { wch: 15 }, { wch: 20 },
+        { wch: 20 }, { wch: 25 }, { wch: 25 }, { wch: 15 }, { wch: 30 },
+        { wch: 10 }, { wch: 12 }, { wch: 12 }
+      ];
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Movimientos');
+
+      // Descargar el archivo
+      const fecha = new Date().toISOString().split('T')[0];
+      XLSX.writeFile(wb, `movimientos_${fecha}.xlsx`);
+      
+      toast.success(`✅ Excel generado con ${allMovimientos.length} movimientos`, { id: 'excel-toast' });
+    } catch (error) {
+      console.error('Error al exportar:', error);
+      toast.error('❌ Error al generar el Excel', { id: 'excel-toast' });
+    }
+  };
+
+  // ============================================
   // AGREGAR PRODUCTO AL MOVIMIENTO
   // ============================================
   const handleAddDetalle = () => {
@@ -129,7 +196,6 @@ export default function Movimientos() {
       return;
     }
 
-    // Verificar que no esté ya agregado
     if (detalles.some(d => d.item_id === parseInt(currentItem.item_id))) {
       toast.error('Este producto ya está agregado');
       return;
@@ -138,7 +204,6 @@ export default function Movimientos() {
     const item = items.find(i => i.id === parseInt(currentItem.item_id));
     if (!item) return;
 
-    // Validar stock si es salida
     if (formData.tipo === 'salida' && item.stock < currentItem.cantidad) {
       toast.error(`Stock insuficiente. Disponible: ${item.stock}`);
       return;
@@ -178,7 +243,6 @@ export default function Movimientos() {
       return;
     }
 
-    // Validar campos según tipo
     if (formData.tipo === 'salida' && !formData.destino) {
       toast.error('El destino es obligatorio para salidas');
       return;
@@ -204,7 +268,6 @@ export default function Movimientos() {
       await movimientoService.create(payload);
       toast.success(`✅ Movimiento de ${formData.tipo} registrado (${detalles.length} productos)`);
 
-      // Limpiar formulario
       setFormData({
         tipo: 'entrada',
         fecha: new Date().toISOString().split('T')[0],
@@ -216,7 +279,6 @@ export default function Movimientos() {
       setDetalles([]);
       setCurrentItem({ item_id: '', cantidad: 1, search: '' });
 
-      // Recargar datos
       fetchInitialData();
       fetchMovimientos();
     } catch (error) {
@@ -246,14 +308,12 @@ export default function Movimientos() {
     return pages;
   };
 
-  // Filtro dinámico del buscador
   const filteredItems = items.filter(i => {
-    if (!currentItem.search) return false; // No mostrar nada si no hay búsqueda
+    if (!currentItem.search) return false;
     const s = currentItem.search.toLowerCase();
     return i.nombre?.toLowerCase().includes(s) || i.codigo?.toLowerCase().includes(s);
   }).slice(0, 50);
 
-  // Producto actualmente seleccionado (para mostrar en la tarjeta)
   const selectedItemData = currentItem.item_id
     ? items.find(i => i.id === parseInt(currentItem.item_id))
     : null;
@@ -562,17 +622,28 @@ export default function Movimientos() {
         {/* HISTORIAL DE MOVIMIENTOS */}
         {/* ============================================ */}
         <div className="glass rounded-2xl p-6 border border-white/5">
+          {/* ✅ BOTÓN DE EXPORTAR A EXCEL AGREGADO AQUÍ */}
           <div className="flex justify-between items-center mb-4">
             <h2 className="text-xl font-semibold text-white flex items-center gap-2">
               <FiClock className="w-5 h-5 text-neon-green" />
               Historial ({totalItems})
             </h2>
-            <button
-              onClick={fetchMovimientos}
-              className="p-2 rounded-lg glass text-gray-400 hover:text-white"
-            >
-              <FiRefreshCw className="w-4 h-4" />
-            </button>
+            <div className="flex gap-2">
+              <button
+                onClick={exportToExcel}
+                className="px-3 py-2 rounded-lg glass text-gray-400 hover:text-white flex items-center gap-1 text-xs"
+                title="Exportar a Excel"
+              >
+                <FiDownload className="w-4 h-4" /> Excel
+              </button>
+              <button
+                onClick={fetchMovimientos}
+                className="p-2 rounded-lg glass text-gray-400 hover:text-white"
+                title="Refrescar"
+              >
+                <FiRefreshCw className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           {/* Filtros */}
