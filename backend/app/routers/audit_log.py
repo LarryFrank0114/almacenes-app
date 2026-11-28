@@ -5,6 +5,7 @@ from typing import Optional, List
 from datetime import datetime, timedelta
 from ..core.database import get_db
 from ..models.audit_log import AuditLog
+from ..models.item import Item # ✅ Importamos el modelo Item
 from ..schemas.audit_log import AuditLog as AuditLogSchema
 
 router = APIRouter(prefix="/audit-log", tags=["Auditoría"])
@@ -24,6 +25,7 @@ def get_audit_log(
 ):
     """
     Obtiene el historial de auditoría con filtros y paginación.
+    Enriquece los registros de la tabla 'items' con el nombre y código del producto.
     """
     query = db.query(AuditLog)
     
@@ -45,20 +47,41 @@ def get_audit_log(
     if fecha_hasta:
         try:
             fecha_hasta_dt = datetime.fromisoformat(fecha_hasta.replace('Z', '+00:00'))
-            # Sumar un día para incluir todo el día
             fecha_hasta_dt = fecha_hasta_dt + timedelta(days=1)
             query = query.filter(AuditLog.created_at < fecha_hasta_dt)
         except ValueError:
             pass
     
-    # Contar total
     total = query.count()
-    
-    # Ordenar por fecha descendente (más reciente primero)
     logs = query.order_by(desc(AuditLog.created_at)).offset(skip).limit(limit).all()
     
+    # ✅ ENRIQUECER CON DATOS DEL PRODUCTO
+    # Obtenemos todos los IDs de items que aparecen en esta página de logs
+    item_ids = [log.registro_id for log in logs if log.tabla == "items" and log.registro_id]
+    
+    # Hacemos una sola consulta para traer los items involucrados
+    items_map = {}
+    if item_ids:
+        items = db.query(Item).filter(Item.id.in_(item_ids)).all()
+        items_map = {item.id: {"nombre": item.nombre, "codigo": item.codigo} for item in items}
+
+    # Construimos la respuesta
+    data = []
+    for log in logs:
+        log_dict = AuditLogSchema.model_validate(log).model_dump()
+        
+        # Si es un cambio en items, agregamos nombre y código
+        if log.tabla == "items" and log.registro_id in items_map:
+            log_dict["item_nombre"] = items_map[log.registro_id]["nombre"]
+            log_dict["item_codigo"] = items_map[log.registro_id]["codigo"]
+        else:
+            log_dict["item_nombre"] = None
+            log_dict["item_codigo"] = None
+            
+        data.append(log_dict)
+    
     return {
-        "data": [AuditLogSchema.model_validate(log) for log in logs],
+        "data": data,
         "total": total,
         "skip": skip,
         "limit": limit,
@@ -73,19 +96,16 @@ def get_audit_stats(db: Session = Depends(get_db)):
     """
     total = db.query(func.count(AuditLog.id)).scalar()
     
-    # Cambios por acción
     por_accion = db.query(
         AuditLog.accion,
         func.count(AuditLog.id)
     ).group_by(AuditLog.accion).all()
     
-    # Cambios por usuario (top 5)
     por_usuario = db.query(
         AuditLog.usuario_email,
         func.count(AuditLog.id)
     ).group_by(AuditLog.usuario_email).order_by(func.count(AuditLog.id).desc()).limit(5).all()
     
-    # Cambios por tabla
     por_tabla = db.query(
         AuditLog.tabla,
         func.count(AuditLog.id)
