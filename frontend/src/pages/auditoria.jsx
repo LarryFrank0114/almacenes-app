@@ -7,7 +7,7 @@ import {
   FiSearch, FiFilter, FiX, FiRefreshCw, 
   FiChevronLeft, FiChevronRight, FiChevronsLeft, FiChevronsRight,
   FiEdit2, FiTrash2, FiPlus, FiActivity, FiPackage,
-  FiDownload
+  FiDownload, FiUser, FiCalendar
 } from 'react-icons/fi';
 import { auditService } from '../services/api';
 
@@ -70,7 +70,6 @@ export default function Auditoria() {
     }
   };
 
-  // ✅ NUEVO: Exportar a Excel
   const exportToExcel = () => {
     if (logs.length === 0) {
       toast.error('No hay datos para exportar');
@@ -83,7 +82,9 @@ export default function Auditoria() {
         'Usuario': log.usuario_email || 'N/A',
         'Acción': log.accion,
         'Tabla': log.tabla,
-        'Registro': log.registro_id || 'N/A',
+        'Registro ID': log.registro_id || 'N/A',
+        'Producto': log.item_nombre || '—', // ✅ NUEVO
+        'Código': log.item_codigo || '—',   // ✅ NUEVO
         'Campo': log.campo || '—',
         'Valor Anterior': log.valor_anterior || '—',
         'Valor Nuevo': log.valor_nuevo || '—',
@@ -91,11 +92,6 @@ export default function Auditoria() {
       }));
 
       const ws = XLSX.utils.json_to_sheet(dataToExport);
-      ws['!cols'] = [
-        { wch: 22 }, { wch: 25 }, { wch: 12 }, { wch: 15 }, { wch: 10 },
-        { wch: 18 }, { wch: 25 }, { wch: 25 }, { wch: 18 }
-      ];
-
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Auditoría');
 
@@ -190,7 +186,6 @@ export default function Auditoria() {
           </p>
         </div>
         <div className="flex gap-2">
-          {/* ✅ Botón de exportar a Excel */}
           <button onClick={exportToExcel} className="btn-glass text-white flex items-center gap-2 px-4 py-2">
             <FiDownload className="w-4 h-4" />
             Exportar Excel
@@ -278,17 +273,16 @@ export default function Auditoria() {
               <th className="px-4 py-3 text-xs text-gray-400 uppercase">Usuario</th>
               <th className="px-4 py-3 text-xs text-gray-400 uppercase">Acción</th>
               <th className="px-4 py-3 text-xs text-gray-400 uppercase">Tabla</th>
-              <th className="px-4 py-3 text-xs text-gray-400 uppercase">Registro</th>
+              <th className="px-4 py-3 text-xs text-gray-400 uppercase">Producto</th> {/* ✅ NUEVO */}
               <th className="px-4 py-3 text-xs text-gray-400 uppercase">Campo</th>
               <th className="px-4 py-3 text-xs text-gray-400 uppercase">Valor Anterior</th>
               <th className="px-4 py-3 text-xs text-gray-400 uppercase">Valor Nuevo</th>
-              <th className="px-4 py-3 text-xs text-gray-400 uppercase">IP</th>
             </tr>
           </thead>
           <tbody>
             {logs.length === 0 ? (
               <tr>
-                <td colSpan={9} className="px-4 py-12 text-center text-gray-400">
+                <td colSpan={8} className="px-4 py-12 text-center text-gray-400">
                   <FiPackage className="w-12 h-12 text-gray-600 mx-auto mb-3" />
                   No hay eventos de auditoría
                 </td>
@@ -308,11 +302,20 @@ export default function Auditoria() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-gray-400 text-sm capitalize">{log.tabla}</td>
-                    <td className="px-4 py-3 text-gray-400 text-sm">#{log.registro_id || '—'}</td>
+                    {/* ✅ NUEVO: Nombre y Código del producto */}
+                    <td className="px-4 py-3 text-sm">
+                      {log.item_nombre ? (
+                        <div>
+                          <p className="text-white font-medium truncate max-w-[200px]" title={log.item_nombre}>{log.item_nombre}</p>
+                          <p className="text-xs text-neon-blue font-mono">{log.item_codigo}</p>
+                        </div>
+                      ) : (
+                        <span className="text-gray-500 italic">—</span>
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-neon-blue text-sm font-mono">{log.campo || '—'}</td>
                     <td className="px-4 py-3 text-red-400 text-sm">{renderValor(log.valor_anterior)}</td>
                     <td className="px-4 py-3 text-green-400 text-sm">{renderValor(log.valor_nuevo)}</td>
-                    <td className="px-4 py-3 text-gray-500 text-xs font-mono">{log.ip || '—'}</td>
                   </tr>
                 );
               })
