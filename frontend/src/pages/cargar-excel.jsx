@@ -19,10 +19,7 @@ export default function CargarExcel() {
   const router = useRouter();
   const { isAdmin, loading } = useAuth();
 
-  // Modo: 'create' (subir todos) o 'update' (actualizar stock)
   const [mode, setMode] = useState('update');
-
-  // Estados para modo 'update'
   const [previewData, setPreviewData] = useState(null);
   const [selectedCambios, setSelectedCambios] = useState({});
   const [filterTipo, setFilterTipo] = useState('cambios');
@@ -30,7 +27,6 @@ export default function CargarExcel() {
   const [applying, setApplying] = useState(false);
   const [resultado, setResultado] = useState(null);
 
-  // Estados para modo 'create'
   const [file, setFile] = useState(null);
   const [loadingData, setLoadingData] = useState(false);
   const [preview, setPreview] = useState([]);
@@ -111,6 +107,7 @@ export default function CargarExcel() {
       let totalInserted = 0;
       let allErrors = [];
       let allWarnings = [];
+      let allObserved = []; // ✅ NUEVO: Acumular observados
 
       for (let i = 0; i < chunks.length; i++) {
         setCurrentChunk(i + 1);
@@ -140,6 +137,9 @@ export default function CargarExcel() {
         if (resultData.warnings) {
           allWarnings = [...allWarnings, ...resultData.warnings];
         }
+        if (resultData.observed) {
+          allObserved = [...allObserved, ...resultData.observed];
+        }
 
         toast.success(`✅ Lote ${i + 1}/${chunks.length} completado (${resultData.inserted || 0} productos)`);
       }
@@ -150,6 +150,7 @@ export default function CargarExcel() {
         inserted: totalInserted,
         errors: allErrors,
         warnings: allWarnings,
+        observed: allObserved, // ✅ Guardar observados
         chunks: chunks.length,
         message: `${totalInserted} de ${fullData.length} productos insertados correctamente`
       });
@@ -170,6 +171,28 @@ export default function CargarExcel() {
     }
   };
 
+  // ✅ NUEVA FUNCIÓN: Descargar Excel de observados
+  const downloadObserved = () => {
+    if (!result?.observed || result.observed.length === 0) {
+      toast.error('No hay productos observados para descargar');
+      return;
+    }
+
+    const dataToExport = result.observed.map(obs => ({
+      'Fila': obs.fila,
+      'Código': obs.codigo,
+      'Nombre': obs.nombre,
+      'Motivo': obs.motivo
+    }));
+
+    const ws = XLSX.utils.json_to_sheet(dataToExport);
+    ws['!cols'] = [{ wch: 8 }, { wch: 20 }, { wch: 40 }, { wch: 40 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Observados');
+    XLSX.writeFile(wb, `observados_${new Date().toISOString().split('T')[0]}.xlsx`);
+    toast.success('📥 Excel de observados descargado');
+  };
+
   // ============================================
   // MODO 'UPDATE' - Actualizar stock desde Excel
   // ============================================
@@ -187,7 +210,6 @@ export default function CargarExcel() {
       const res = await itemService.previewBulkUpdate(file);
       setPreviewData(res.data);
 
-      // Seleccionar todos los cambios por defecto
       const seleccion = {};
       (res.data.cambios || []).forEach(c => {
         seleccion[c.item_id] = true;
@@ -315,7 +337,6 @@ export default function CargarExcel() {
 
   return (
     <div className="p-4 md:p-6 space-y-6">
-      {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
           <h1 className="text-3xl font-display font-bold neon-text-blue">
@@ -339,7 +360,6 @@ export default function CargarExcel() {
         )}
       </div>
 
-      {/* Selector de modo */}
       <div className="glass rounded-2xl p-2 border border-white/5 flex gap-2">
         <button
           onClick={() => { setMode('update'); handleReset(); }}
@@ -365,7 +385,6 @@ export default function CargarExcel() {
         </button>
       </div>
 
-      {/* Info según modo */}
       <div className="glass rounded-2xl p-4 border border-white/5">
         {mode === 'update' ? (
           <div className="text-sm text-gray-300">
@@ -384,13 +403,13 @@ export default function CargarExcel() {
             <ul className="list-disc list-inside space-y-1 text-gray-400">
               <li>Sube un Excel completo con todos los campos.</li>
               <li>Los productos se insertan en lotes de 500.</li>
-              <li>Los códigos duplicados generarán errores (no se actualizan).</li>
+              <li>Los códigos duplicados se marcarán como <strong className="text-yellow-400">observados</strong> y no se subirán.</li>
+              <li>Puedes descargar el Excel de observados para corregirlos.</li>
             </ul>
           </div>
         )}
       </div>
 
-      {/* Zona de carga */}
       <div className="glass rounded-2xl p-8 border border-white/10 text-center">
         <div className="border-2 border-dashed border-white/10 rounded-2xl p-8 hover:border-neon-blue/50 transition-all">
           <div className="flex flex-col items-center gap-4">
@@ -425,7 +444,6 @@ export default function CargarExcel() {
         </div>
       </div>
 
-      {/* MODO UPDATE: Botón Analizar */}
       {mode === 'update' && file && !previewData && !resultado && (
         <button
           onClick={handlePreviewBulkUpdate}
@@ -448,7 +466,6 @@ export default function CargarExcel() {
         </button>
       )}
 
-      {/* MODO UPDATE: Resultado del análisis */}
       {mode === 'update' && previewData && !resultado && (
         <div className="glass rounded-2xl p-6 border border-white/5">
           <div className="flex items-center gap-3 mb-4">
@@ -459,7 +476,6 @@ export default function CargarExcel() {
             </div>
           </div>
 
-          {/* Resumen */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
             <div className="glass rounded-xl p-4">
               <p className="text-gray-400 text-sm">Total filas</p>
@@ -479,7 +495,6 @@ export default function CargarExcel() {
             </div>
           </div>
 
-          {/* Filtros */}
           <div className="flex gap-2 mb-4">
             <button
               onClick={() => { setFilterTipo('cambios'); setCurrentPage(1); }}
@@ -513,7 +528,6 @@ export default function CargarExcel() {
             </button>
           </div>
 
-          {/* Tabla de cambios */}
           {filterTipo === 'cambios' && previewData.cambios.length > 0 && (
             <>
               <div className="flex items-center justify-between mb-3">
@@ -586,7 +600,6 @@ export default function CargarExcel() {
                 </table>
               </div>
 
-              {/* Paginación */}
               {totalPages > 1 && (
                 <div className="flex items-center justify-between mb-4">
                   <p className="text-sm text-gray-400">
@@ -641,7 +654,6 @@ export default function CargarExcel() {
             </>
           )}
 
-          {/* Tabla de no encontrados */}
           {filterTipo === 'no_encontrados' && previewData.no_encontrados.length > 0 && (
             <div className="glass rounded-xl p-4 mb-4 max-h-96 overflow-y-auto">
               <p className="text-yellow-400 font-semibold mb-2 flex items-center gap-2">
@@ -658,7 +670,6 @@ export default function CargarExcel() {
             </div>
           )}
 
-          {/* Lista de errores */}
           {filterTipo === 'errores' && previewData.errores.length > 0 && (
             <div className="glass rounded-xl p-4 mb-4 max-h-96 overflow-y-auto">
               <p className="text-red-400 font-semibold mb-2 flex items-center gap-2">
@@ -671,7 +682,6 @@ export default function CargarExcel() {
             </div>
           )}
 
-          {/* Botones de acción */}
           <div className="flex gap-3 pt-4 border-t border-white/10">
             <button
               onClick={handleApplyBulkUpdate}
@@ -704,7 +714,6 @@ export default function CargarExcel() {
         </div>
       )}
 
-      {/* MODO UPDATE: Resultado final */}
       {mode === 'update' && resultado && (
         <div className="glass rounded-2xl p-6 border border-neon-green/30">
           <div className="flex items-center gap-3 mb-4">
@@ -743,7 +752,6 @@ export default function CargarExcel() {
         </div>
       )}
 
-      {/* MODO CREATE: Vista previa */}
       {mode === 'create' && preview.length > 0 && (
         <div className="glass rounded-2xl p-6 border border-white/10">
           <h2 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
@@ -782,7 +790,6 @@ export default function CargarExcel() {
         </div>
       )}
 
-      {/* MODO CREATE: Botón subir */}
       {mode === 'create' && fullData.length > 0 && (
         <button
           onClick={uploadProducts}
@@ -803,7 +810,6 @@ export default function CargarExcel() {
         </button>
       )}
 
-      {/* MODO CREATE: Progreso */}
       {mode === 'create' && loadingData && (
         <div className="glass rounded-2xl p-6 border border-white/10">
           <div className="flex items-center gap-3 mb-2">
@@ -824,7 +830,6 @@ export default function CargarExcel() {
         </div>
       )}
 
-      {/* MODO CREATE: Resultado */}
       {mode === 'create' && result && (
         <div className={`glass rounded-2xl p-6 border ${result.success !== false ? 'border-neon-green/30' : 'border-neon-pink/30'}`}>
           <h2 className="text-lg font-semibold text-white mb-4">
@@ -838,6 +843,39 @@ export default function CargarExcel() {
               <p className="text-gray-300">
                 <span className="text-neon-green">Insertados:</span> {result.inserted} productos
               </p>
+              
+              {/* ✅ NUEVA SECCIÓN: Observados */}
+              {result.observed && result.observed.length > 0 && (
+                <div className="mt-4 p-4 glass rounded-xl border border-yellow-500/30">
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="text-yellow-400 font-semibold flex items-center gap-2">
+                      <FiAlertTriangle className="w-5 h-5" />
+                      Productos Observados ({result.observed.length}):
+                    </p>
+                    <button
+                      onClick={downloadObserved}
+                      className="px-3 py-1.5 rounded-lg bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/30 transition-colors text-sm flex items-center gap-1"
+                    >
+                      <FiDownload className="w-4 h-4" /> Descargar Excel
+                    </button>
+                  </div>
+                  <p className="text-gray-400 text-xs mb-3">
+                    Estos productos tienen códigos que ya existen en la base de datos. Descarga el Excel, corrige los códigos y vuelve a subirlos.
+                  </p>
+                  <div className="max-h-48 overflow-y-auto space-y-1">
+                    {result.observed.slice(0, 20).map((obs, idx) => (
+                      <div key={idx} className="text-xs text-gray-300 border-b border-white/5 pb-1 flex justify-between">
+                        <span className="font-mono text-yellow-400">{obs.codigo}</span>
+                        <span className="text-gray-400 truncate max-w-[200px]">{obs.nombre}</span>
+                        <span className="text-gray-500">Fila {obs.fila}</span>
+                      </div>
+                    ))}
+                    {result.observed.length > 20 && (
+                      <p className="text-xs text-gray-500 text-center pt-2">... y {result.observed.length - 20} más</p>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {result.warnings && result.warnings.length > 0 && (
                 <div className="mt-2 p-3 glass rounded-xl border border-yellow-500/20">
@@ -874,7 +912,6 @@ export default function CargarExcel() {
         </div>
       )}
 
-      {/* Instrucciones para modo CREATE */}
       {mode === 'create' && (
         <div className="glass rounded-2xl p-6 border border-white/5">
           <h2 className="text-lg font-semibold text-white mb-4">📝 Instrucciones</h2>
