@@ -125,7 +125,7 @@ export async function actionMovimientosCategoria({ categoria }) {
   }
 }
 
-// ✅ 6) Navegación simple (preservada)
+// ✅ 6) Navegación simple
 export function actionNav({ route, response }) {
   return { text: response, route };
 }
@@ -133,4 +133,131 @@ export function actionNav({ route, response }) {
 // ✅ 7) Saludo
 export function actionSaludo() {
   return { text: responses.saludo() };
+}
+
+// ============================================
+// EJECUTOR: PREPARAR / EJECUTAR / CANCELAR
+// ============================================
+
+// ✅ Prepara una salida (verifica producto y stock)
+export async function prepareMovSalida({ producto, cantidad, destino }) {
+  try {
+    const res = await itemService.getAll({ search: producto, limit: 20 });
+    const data = Array.isArray(res.data) ? res.data : (res.data?.data || []);
+
+    if (data.length === 0) {
+      return { type: 'error', text: responses.movProductoNoEncontrado({ producto }) };
+    }
+    if (data.length > 1) {
+      return { type: 'error', text: responses.movProductoMultiples({ producto, count: data.length }) };
+    }
+
+    const item = data[0];
+    if (Number(item.stock) < Number(cantidad)) {
+      return {
+        type: 'error',
+        text: responses.movStockInsuficiente({
+          producto: item.nombre,
+          stockActual: item.stock,
+          solicitado: cantidad,
+        }),
+      };
+    }
+
+    return {
+      type: 'pending',
+      text: responses.movSalidaConfirmar({
+        producto: item.nombre,
+        cantidad,
+        unidad: item.unidad_medida,
+        destino,
+        stockActual: item.stock,
+      }),
+      pendingAction: {
+        kind: 'mov_salida',
+        payload: {
+          tipo: 'salida',
+          fecha: hoy(),
+          destino,
+          numero_documento: '',
+          observacion: 'Registrado por JARVIS',
+          detalles: [{ item_id: item.id, cantidad: Number(cantidad) }],
+        },
+        meta: { producto: item.nombre, cantidad, unidad: item.unidad_medida || 'und' },
+      },
+    };
+  } catch (e) {
+    console.error('prepareMovSalida', e);
+    return { type: 'error', text: responses.error() };
+  }
+}
+
+// ✅ Prepara una entrada (verifica producto)
+export async function prepareMovEntrada({ producto, cantidad, proveedor }) {
+  try {
+    const res = await itemService.getAll({ search: producto, limit: 20 });
+    const data = Array.isArray(res.data) ? res.data : (res.data?.data || []);
+
+    if (data.length === 0) {
+      return { type: 'error', text: responses.movProductoNoEncontrado({ producto }) };
+    }
+    if (data.length > 1) {
+      return { type: 'error', text: responses.movProductoMultiples({ producto, count: data.length }) };
+    }
+
+    const item = data[0];
+    return {
+      type: 'pending',
+      text: responses.movEntradaConfirmar({
+        producto: item.nombre,
+        cantidad,
+        unidad: item.unidad_medida,
+        proveedor,
+      }),
+      pendingAction: {
+        kind: 'mov_entrada',
+        payload: {
+          tipo: 'entrada',
+          fecha: hoy(),
+          proveedor,
+          numero_documento: '',
+          observacion: 'Registrado por JARVIS',
+          detalles: [{ item_id: item.id, cantidad: Number(cantidad) }],
+        },
+        meta: { producto: item.nombre, cantidad, unidad: item.unidad_medida || 'und' },
+      },
+    };
+  } catch (e) {
+    console.error('prepareMovEntrada', e);
+    return { type: 'error', text: responses.error() };
+  }
+}
+
+// ✅ Ejecuta el movimiento pendiente
+export async function executeMovimiento(pendingAction, usuarioEmail) {
+  try {
+    const payload = {
+      ...pendingAction.payload,
+      usuario_email: usuarioEmail || null,
+    };
+    await movimientoService.create(payload);
+    return {
+      text: responses.movExito({
+        tipo: pendingAction.payload.tipo,
+        producto: pendingAction.meta.producto,
+        cantidad: pendingAction.meta.cantidad,
+        unidad: pendingAction.meta.unidad,
+      }),
+      route: '/movimientos',
+    };
+  } catch (e) {
+    console.error('executeMovimiento', e);
+    const detalle = e.response?.data?.detail || null;
+    return { text: responses.movError({ detalle }) };
+  }
+}
+
+// ✅ Cancela
+export function cancelMovimiento() {
+  return { text: responses.movCancelado() };
 }

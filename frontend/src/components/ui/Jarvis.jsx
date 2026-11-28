@@ -2,8 +2,8 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
-import { FiMic, FiMicOff, FiX } from 'react-icons/fi';
-import { speak, setupRecognition } from '../../lib/jarvis/speech';
+import { FiMic, FiMicOff, FiX, FiPower } from 'react-icons/fi';
+import { speak, setupRecognition, setupPassiveRecognition } from '../../lib/jarvis/speech';
 import { parseCommand } from '../../lib/jarvis/intents';
 import {
   actionStockProducto,
@@ -13,21 +13,43 @@ import {
   actionMovimientosCategoria,
   actionNav,
   actionSaludo,
+  prepareMovSalida,
+  prepareMovEntrada,
+  executeMovimiento,
+  cancelMovimiento,
 } from '../../lib/jarvis/actions';
+import {
+  setPendingAction,
+  getPendingAction,
+  clearPendingAction,
+  hasPendingAction,
+} from '../../lib/jarvis/executor';
+import { useAuth } from '../../hooks/useAuth';
+import { responses } from '../../lib/jarvis/responses';
 
 export default function Jarvis() {
   const router = useRouter();
+  const { isAdmin, user } = useAuth();
+
   const [isListening, setIsListening] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [messages, setMessages] = useState([]);
   const [isProcessing, setIsProcessing] = useState(false);
+
+  // ✅ Wake word
+  const [wakeEnabled, setWakeEnabled] = useState(false);
+  const [wakeStatus, setWakeStatus] = useState('stopped'); // stopped | listening | wake_detected
+
   const recognitionRef = useRef(null);
+  const passiveRef = useRef(null);
+  const wakeEnabledRef = useRef(false);
 
   const addMessage = useCallback((sender, text) => {
     setMessages(prev => [...prev, { sender, text, id: Date.now() + Math.random() }]);
   }, []);
 
+  // ============ RECONOCIMIENTO ACTIVO (botón micrófono) ============
   useEffect(() => {
     recognitionRef.current = setupRecognition({
       onStart: () => {
@@ -35,7 +57,6 @@ export default function Jarvis() {
         addMessage('Sistema', 'Escuchando...');
       },
       onResult: async (event) => {
-        // ✅ NUEVO: probar todas las alternativas hasta encontrar una que matchee
         const alternatives = Array.from(event.results[0]).map(r => r.transcript);
         const text = alternatives[0];
         setTranscript(text);
@@ -58,10 +79,48 @@ export default function Jarvis() {
         setIsListening(false);
         addMessage('Sistema', `Error: ${event.error}`);
       },
-      onEnd: () => setIsListening(false),
+      onEnd: () => {
+        setIsListening(false);
+        // Si wake está activo, reanudar el pasivo tras el activo
+        if (wakeEnabledRef.current && passiveRef.current) {
+          setTimeout(() => {
+            try { passiveRef.current.start(); } catch (e) {}
+          }, 600);
+        }
+      },
     });
   }, [addMessage]);
 
+  // ============ WAKE WORD (escucha pasiva) ============
+  useEffect(() => {
+    wakeEnabledRef.current = wakeEnabled;
+    if (wakeEnabled) {
+      if (!passiveRef.current) {
+        passiveRef.current = setupPassiveRecognition({
+          onWake: () => {
+            // Detener pasivo y activar micrófono activo
+            addMessage('Sistema', 'Wake word detectada. Escuchando comando...');
+            speak('Le escucho, señor.');
+            setTimeout(() => {
+              if (recognitionRef.current) {
+                try { recognitionRef.current.start(); } catch (e) {}
+              }
+            }, 500);
+          },
+          onError: (event) => {
+            console.error('Error wake:', event.error);
+          },
+          onStatusChange: (status) => setWakeStatus(status),
+        });
+      }
+      try { passiveRef.current?.start(); } catch (e) {}
+    } else {
+      try { passiveRef.current?.stop(); } catch (e) {}
+      setWakeStatus('stopped');
+    }
+  }, [wakeEnabled, addMessage]);
+
+  // ============ HANDLER CENTRAL DE COMANDOS ============
   const handleCommand = async (text, parsed = null) => {
     if (isProcessing) return;
     setIsProcessing(true);
@@ -70,6 +129,56 @@ export default function Jarvis() {
 
     try {
       switch (intent) {
+        // === EJECUTOR ===
+        case 'MOV_SALIDA': {
+          if (!isAdmin()) {
+            result = { text: 'Lo siento, señor. Solo los administradores pueden registrar movimientos.' };
+            break;
+          }
+          const prep = await prepareMovSalida(entities);
+          if (prep.type === 'pending') {
+            setPendingAction(prep.pendingAction);
+            result = { text: prep.text };
+          } else {
+            result = { text: prep.text };
+          }
+          break;
+        }
+        case 'MOV_ENTRADA': {
+          if (!isAdmin()) {
+            result = { text: 'Lo siento, señor. Solo los administradores pueden registrar movimientos.' };
+            break;
+          }
+          const prep = await prepareMovEntrada(entities);
+          if (prep.type === 'pending') {
+            setPendingAction(prep.pendingAction);
+            result = { text: prep.text };
+          } else {
+            result = { text: prep.text };
+          }
+          break;
+        }
+        case 'CONFIRMAR': {
+          if (!hasPendingAction()) {
+            result = { text: responses.sinPendiente() };
+            break;
+          }
+          const pa = getPendingAction();
+          result = await executeMovimiento(pa, user?.email);
+          clearPendingAction();
+          break;
+        }
+        case 'CANCELAR': {
+          if (!hasPendingAction()) {
+            result = { text: responses.sinPendiente() };
+            break;
+          }
+          clearPendingAction();
+          result = cancelMovimiento();
+          break;
+        }
+
+        // === CONSULTAS ===
         case 'STOCK_PRODUCTO':
           result = await actionStockProducto(entities);
           break;
@@ -92,13 +201,11 @@ export default function Jarvis() {
           result = actionSaludo();
           break;
         default:
-          result = {
-            text: 'Lo siento, no he entendido el comando. Puede decirme: "stock de cemento", "cuántos productos hay", "movimientos de hoy", o "de la categoría diario dictame los cambios".',
-          };
+          result = { text: responses.unknown() };
       }
     } catch (e) {
       console.error(e);
-      result = { text: 'Lo siento, señor. Ocurrió un error al consultar los datos.' };
+      result = { text: responses.error() };
     }
 
     addMessage('Jarvis', result.text);
@@ -114,11 +221,7 @@ export default function Jarvis() {
   const startListening = () => {
     if (recognitionRef.current && !isListening) {
       setTranscript('');
-      try {
-        recognitionRef.current.start();
-      } catch (e) {
-        console.error(e);
-      }
+      try { recognitionRef.current.start(); } catch (e) { console.error(e); }
     }
   };
 
@@ -128,7 +231,6 @@ export default function Jarvis() {
     }
   };
 
-  // ✅ NUEVO: envío de comando por texto (útil de noche)
   const handleTextSubmit = (e) => {
     e.preventDefault();
     const input = e.target.elements.cmd;
@@ -139,6 +241,19 @@ export default function Jarvis() {
     input.value = '';
   };
 
+  const toggleWake = () => {
+    const next = !wakeEnabled;
+    setWakeEnabled(next);
+    if (next) {
+      speak(responses.wakeActivado());
+      addMessage('Sistema', responses.wakeActivado());
+    } else {
+      speak(responses.wakeDesactivado());
+      addMessage('Sistema', responses.wakeDesactivado());
+    }
+  };
+
+  // ============ UI ============
   return (
     <>
       <button
@@ -150,21 +265,28 @@ export default function Jarvis() {
       </button>
 
       {isOpen && (
-        <div className="fixed bottom-24 right-6 z-50 w-80 md:w-96 glass rounded-2xl border border-neon-blue/30 shadow-2xl overflow-hidden flex flex-col max-h-[500px]">
+        <div className="fixed bottom-24 right-6 z-50 w-80 md:w-96 glass rounded-2xl border border-neon-blue/30 shadow-2xl overflow-hidden flex flex-col max-h-[520px]">
+          {/* Header */}
           <div className="flex justify-between items-center p-4 border-b border-white/10 bg-black/40">
             <h3 className="text-white font-semibold flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-neon-green animate-pulse"></span>
               JARVIS
+              {wakeEnabled && (
+                <span className="text-xs text-neon-blue ml-2">
+                  {wakeStatus === 'listening' ? '🎙️ Pasivo activo' : wakeStatus === 'wake_detected' ? '⚡ Activado' : ''}
+                </span>
+              )}
             </h3>
             <button onClick={() => setIsOpen(false)} className="text-gray-400 hover:text-white">
               <FiX className="w-5 h-5" />
             </button>
           </div>
 
+          {/* Mensajes */}
           <div className="flex-1 p-4 overflow-y-auto space-y-3">
             {messages.length === 0 && (
               <p className="text-gray-400 text-sm text-center">
-                Presiona el micrófono y habla, o escribe un comando abajo...
+                Presiona el micrófono, escribe un comando, o activa la escucha pasiva con "Jarvis".
               </p>
             )}
             {messages.map((msg) => (
@@ -181,7 +303,7 @@ export default function Jarvis() {
             ))}
           </div>
 
-          {/* ✅ NUEVO: input de texto manual */}
+          {/* Input texto */}
           <div className="px-4 pb-2">
             <form onSubmit={handleTextSubmit} className="flex gap-2">
               <input
@@ -197,7 +319,8 @@ export default function Jarvis() {
             </form>
           </div>
 
-          <div className="p-4 border-t border-white/10 bg-black/40 flex justify-center">
+          {/* Controles */}
+          <div className="p-4 border-t border-white/10 bg-black/40 flex justify-center items-center gap-3">
             <button
               onClick={isListening ? stopListening : startListening}
               disabled={isProcessing}
@@ -208,8 +331,22 @@ export default function Jarvis() {
                     ? 'bg-gray-700/50 text-gray-500 cursor-wait'
                     : 'bg-neon-blue/20 text-neon-blue hover:bg-neon-blue/30'
               }`}
+              title="Hablar"
             >
               {isListening ? <FiMicOff className="w-8 h-8" /> : <FiMic className="w-8 h-8" />}
+            </button>
+
+            {/* ✅ Toggle Wake Word */}
+            <button
+              onClick={toggleWake}
+              className={`p-3 rounded-full transition-all ${
+                wakeEnabled
+                  ? 'bg-neon-green/20 text-neon-green'
+                  : 'bg-white/5 text-gray-400 hover:text-white'
+              }`}
+              title={wakeEnabled ? 'Desactivar escucha pasiva' : 'Activar escucha pasiva (di "Jarvis")'}
+            >
+              <FiPower className="w-6 h-6" />
             </button>
           </div>
         </div>

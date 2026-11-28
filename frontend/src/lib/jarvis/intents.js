@@ -1,7 +1,6 @@
 // frontend/src/lib/jarvis/intents.js
 // Parser de comandos: texto → { intent, entities }
 
-// Normaliza el texto (minúsculas, sin tildes, sin signos)
 function normalize(text) {
   return text
     .toLowerCase()
@@ -11,11 +10,57 @@ function normalize(text) {
     .trim();
 }
 
-// Mapa de intenciones (orden importa: las más específicas primero)
-export function parseCommand(rawText) {
-  const text = normalize(rawText);
+// ✅ NUEVO: quita el prefijo "jarvis" si está presente
+function stripWakeWord(text) {
+  return text.replace(/^\s*jarvis[,\s]+/i, '').trim();
+}
 
-  // 1) Stock bajo
+export function parseCommand(rawText) {
+  const text = normalize(stripWakeWord(rawText));
+
+  // ============ CONFIRMACIÓN / CANCELACIÓN (prioridad alta) ============
+  if (/^(si|confirmar|confirmo|dale|ok|okay|adelante|procede|ejecuta)$/.test(text)) {
+    return { intent: 'CONFIRMAR', entities: {} };
+  }
+  if (/^(no|cancelar|cancela|abortar|aborta|detente)$/.test(text)) {
+    return { intent: 'CANCELAR', entities: {} };
+  }
+
+  // ============ EJECUTOR: ENTRADA / SALIDA ============
+  // Salida: "registra una salida de 10 cementos para la obra A"
+  //         "salida de 10 cementos para la obra A"
+  //         "saca 10 cementos para la obra A"
+  const salidaMatch = text.match(
+    /(?:registra(?:r)?\s+(?:una\s+)?salida|salida|saca(?:r)?)\s+de\s+(\d+(?:[.,]\d+)?)\s+(?:unidades?\s+de\s+)?(.+?)\s+para\s+(?:la\s+|el\s+)?(.+)$/
+  );
+  if (salidaMatch) {
+    return {
+      intent: 'MOV_SALIDA',
+      entities: {
+        cantidad: parseFloat(salidaMatch[1].replace(',', '.')),
+        producto: salidaMatch[2].trim(),
+        destino: salidaMatch[3].trim(),
+      },
+    };
+  }
+
+  // Entrada: "registra una entrada de 50 cementos del proveedor X"
+  //          "entrada de 50 cementos del proveedor X"
+  const entradaMatch = text.match(
+    /(?:registra(?:r)?\s+(?:una\s+)?entrada|entrada)\s+de\s+(\d+(?:[.,]\d+)?)\s+(?:unidades?\s+de\s+)?(.+?)\s+del?\s+proveedor\s+(.+)$/
+  );
+  if (entradaMatch) {
+    return {
+      intent: 'MOV_ENTRADA',
+      entities: {
+        cantidad: parseFloat(entradaMatch[1].replace(',', '.')),
+        producto: entradaMatch[2].trim(),
+        proveedor: entradaMatch[3].trim(),
+      },
+    };
+  }
+
+  // ============ CONSULTAS (existentes) ============
   if (
     (text.includes('stock bajo') || text.includes('bajo stock')) ||
     (text.includes('productos') && text.includes('bajo'))
@@ -23,7 +68,6 @@ export function parseCommand(rawText) {
     return { intent: 'STOCK_BAJO', entities: {} };
   }
 
-  // 2) Total de productos
   if (
     text.includes('cuantos productos') ||
     text.includes('total de productos') ||
@@ -33,8 +77,6 @@ export function parseCommand(rawText) {
     return { intent: 'TOTAL_PRODUCTOS', entities: {} };
   }
 
-  // 3) Movimientos por categoría
-  // Ej: "de la categoria diario dictame los cambios realizados"
   const categoriaMatch = text.match(/categoria\s+["']?([a-z0-9\s\-_]+?)["']?(?:\s|$|,|\.|dictame|dime|muestra|lista)/);
   if (categoriaMatch && (text.includes('movimiento') || text.includes('cambio') || text.includes('cambios'))) {
     return {
@@ -43,7 +85,6 @@ export function parseCommand(rawText) {
     };
   }
 
-  // 4) Movimientos de hoy
   if (
     (text.includes('movimiento') || text.includes('movimientos')) &&
     (text.includes('hoy') || text.includes('del dia'))
@@ -51,8 +92,6 @@ export function parseCommand(rawText) {
     return { intent: 'MOVIMIENTOS_HOY', entities: {} };
   }
 
-  // 5) Stock de un producto específico
-  // Ej: "cual es el stock de cemento portland"
   const stockMatch = text.match(/stock\s+(?:de|del|para)\s+(.+?)(?:\?|$)/);
   if (stockMatch) {
     return {
@@ -61,7 +100,7 @@ export function parseCommand(rawText) {
     };
   }
 
-  // 6) Navegación (comportamiento actual preservado)
+  // ============ NAVEGACIÓN ============
   if (text.includes('producto') || text.includes('inventario')) {
     return { intent: 'NAV', entities: { route: '/productos', response: 'Abriendo el módulo de productos, señor.' } };
   }

@@ -5,7 +5,7 @@ export const responses = {
   saludo: () => 'Hola, señor. ¿En qué puedo ayudarle hoy?',
 
   unknown: () =>
-    'Lo siento, no he entendido el comando. Puede decirme: "stock de cemento", "cuántos productos hay", "movimientos de hoy", o "de la categoría diario dictame los cambios".',
+    'Lo siento, no he entendido el comando. Puede decirme: "stock de cemento", "cuántos productos hay", "movimientos de hoy", "de la categoría diario dictame los cambios", o "registra una salida de 10 cementos para la obra A".',
 
   stockProducto: ({ producto, cantidad, unidad }) =>
     `El producto ${producto} tiene ${cantidad} ${unidad || 'unidades'} disponibles, señor.`,
@@ -51,4 +51,34 @@ export const responses = {
   },
 
   error: () => 'Lo siento, señor. Ocurrió un error al consultar los datos.',
+
+  // ============ EJECUTOR ============
+  movProductoNoEncontrado: ({ producto }) =>
+    `No encontré el producto "${producto}", señor. Por favor, sea más específico.`,
+
+  movProductoMultiples: ({ producto, count }) =>
+    `Encontré ${count} productos que coinciden con "${producto}", señor. Por favor, sea más específico.`,
+
+  movSalidaConfirmar: ({ producto, cantidad, unidad, destino, stockActual }) =>
+    `Entendido, señor. Salida de ${cantidad} ${unidad || 'unidades'} de ${producto} para ${destino}. Stock actual: ${stockActual}. ¿Confirma?`,
+
+  movEntradaConfirmar: ({ producto, cantidad, unidad, proveedor }) =>
+    `Entendido, señor. Entrada de ${cantidad} ${unidad || 'unidades'} de ${producto} del proveedor ${proveedor}. ¿Confirma?`,
+
+  movStockInsuficiente: ({ producto, stockActual, solicitado }) =>
+    `No es posible, señor. Solo hay ${stockActual} unidades de ${producto} y solicita ${solicitado}.`,
+
+  movExito: ({ tipo, producto, cantidad, unidad }) =>
+    `Movimiento registrado, señor. ${tipo === 'entrada' ? 'Entrada' : 'Salida'} de ${cantidad} ${unidad || 'unidades'} de ${producto}.`,
+
+  movError: ({ detalle }) =>
+    `No pude registrar el movimiento, señor. ${detalle || 'Intente nuevamente.'}`,
+
+  movCancelado: () => 'Cancelado, señor.',
+
+  sinPendiente: () => 'No hay ninguna acción pendiente de confirmar, señor.',
+
+  wakeActivado: () => 'Modo de escucha pasiva activado, señor. Diga "Jarvis" para activarme.',
+
+  wakeDesactivado: () => 'Modo de escucha pasiva desactivado, señor.',
 };
