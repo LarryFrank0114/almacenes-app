@@ -40,10 +40,23 @@ export default async function handler(req, res) {
 
     console.log('📦 Almacenes disponibles:', Object.keys(almacenMap));
 
-    // 2. Preparar productos con validación
+    // 2. Obtener TODOS los códigos existentes en la base de datos
+    const { data: existingItems, error: existingError } = await supabase
+      .from('items')
+      .select('codigo');
+
+    if (existingError) {
+      return res.status(500).json({ error: 'Error al obtener códigos existentes: ' + existingError.message });
+    }
+
+    // Crear un Set (conjunto) para búsquedas rápidas
+    const existingCodes = new Set(existingItems.map(item => item.codigo?.trim()));
+
+    // 3. Preparar productos con validación y separar duplicados
     const itemsToInsert = [];
     const errors = [];
     const warnings = [];
+    const observed = []; // ✅ Nueva lista para códigos duplicados
 
     for (let i = 0; i < products.length; i++) {
       const product = products[i];
@@ -78,13 +91,24 @@ export default async function handler(req, res) {
           continue;
         }
 
+        // ✅ VERIFICAR DUPLICADO EN LA BASE DE DATOS
+        if (existingCodes.has(codigo)) {
+          observed.push({
+            fila: rowNum,
+            codigo: codigo,
+            nombre: nombre,
+            motivo: 'El código ya existe en la base de datos'
+          });
+          continue;
+        }
+
         // ✅ CATEGORÍA = PROVEEDOR (tal cual viene en tu Excel)
         const categoria = product.categoria?.toString().trim() || null;
         const descripcion = product.descripcion?.toString().trim() || null;
         const unidad_medida = product.unidad_medida?.toString().trim() || 'unidad';
         const ubicacion = product.ubicacion?.toString().trim() || null;
 
-        // Truncar solo si excede límites (tu Excel tiene nombres largos de proveedores)
+        // Truncar solo si excede límites
         const truncatedCategoria = categoria ? categoria.substring(0, 100) : null;
         const truncatedDescripcion = descripcion ? descripcion.substring(0, 2000) : null;
         const truncatedUnidad = unidad_medida.substring(0, 50);
@@ -117,7 +141,7 @@ export default async function handler(req, res) {
         itemsToInsert.push({
           nombre: nombre,
           codigo: codigo,
-          categoria: truncatedCategoria,  // ← TU PROVEEDOR COMO CATEGORÍA
+          categoria: truncatedCategoria,
           descripcion: truncatedDescripcion,
           stock: stock,
           stock_minimo: product.stock_minimo ? parseInt(product.stock_minimo) : 5,
@@ -135,6 +159,7 @@ export default async function handler(req, res) {
     }
 
     console.log(`📦 ${itemsToInsert.length} productos válidos de ${products.length} totales`);
+    console.log(`⚠️ ${observed.length} productos observados por código duplicado`);
     console.log(`⚠️ ${warnings.length} advertencias`);
 
     if (itemsToInsert.length === 0) {
@@ -144,11 +169,12 @@ export default async function handler(req, res) {
         inserted: 0,
         errors: errors,
         warnings: warnings,
+        observed: observed, // ✅ Devolver observados aunque no haya válidos
         message: 'No hay productos válidos para insertar'
       });
     }
 
-    // 3. Insertar en lotes de 500
+    // 4. Insertar en lotes de 500
     const CHUNK_SIZE = 500;
     const chunks = [];
     for (let i = 0; i < itemsToInsert.length; i += CHUNK_SIZE) {
@@ -167,10 +193,7 @@ export default async function handler(req, res) {
       try {
         const { data, error } = await supabase
           .from('items')
-          .upsert(chunk, { 
-            onConflict: 'codigo',
-            ignoreDuplicates: false 
-          });
+          .insert(chunk); // ✅ Usamos insert en lugar de upsert porque ya filtramos duplicados
 
         if (error) {
           chunkErrors.push(`❌ Lote ${i + 1}: ${error.message}`);
@@ -194,6 +217,7 @@ export default async function handler(req, res) {
       inserted: inserted,
       errors: allErrors,
       warnings: warnings,
+      observed: observed, // ✅ Devolver la lista de observados
       chunks: chunks.length,
       message: `${inserted} de ${itemsToInsert.length} productos insertados correctamente`
     });
