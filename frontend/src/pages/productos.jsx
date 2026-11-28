@@ -7,7 +7,8 @@ import toast from 'react-hot-toast';
 import { 
   FiSearch, FiFilter, FiX, FiEdit2, FiTrash2, 
   FiChevronLeft, FiChevronRight, FiRefreshCw, FiBox,
-  FiEye, FiChevronsLeft, FiChevronsRight, FiPlus
+  FiEye, FiChevronsLeft, FiChevronsRight, FiPlus,
+  FiArrowUp, FiArrowDown // ✅ NUEVOS ICONOS PARA ORDENAR
 } from 'react-icons/fi';
 import { itemService, warehouseService } from '../services/api';
 
@@ -15,7 +16,6 @@ const PAGE_SIZE = 50;
 
 export default function Productos() {
   const { t } = useTranslation();
-  // ✅ Importar canCreate además de canEdit y canDelete
   const { canEdit, canDelete, canCreate } = useAuth();
   
   const [items, setItems] = useState([]);
@@ -34,6 +34,10 @@ export default function Productos() {
   const [currentPage, setCurrentPage] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
+
+  // ✅ NUEVOS ESTADOS PARA ORDENAMIENTO
+  const [sortField, setSortField] = useState('');
+  const [sortOrder, setSortOrder] = useState('asc');
   
   const [formData, setFormData] = useState({
     nombre: '',
@@ -114,6 +118,8 @@ export default function Productos() {
     setSelectedWarehouse('');
     setSelectedCategory('');
     setCurrentPage(1);
+    setSortField(''); // ✅ Limpiar ordenamiento también
+    setSortOrder('asc');
   };
 
   const handleRowClick = (item) => {
@@ -121,14 +127,44 @@ export default function Productos() {
     setShowActionsModal(true);
   };
 
-  // ✅ Abrir modal en modo "crear"
-  const handleCreateClick = () => {
-    // Nota: Temporalmente sin verificación de permisos para probar
-    // if (!canCreate()) {
-    //   toast.error('❌ No tienes permisos para crear productos');
-    //   return;
-    // }
+  // ✅ Función para manejar el ordenamiento
+  const handleSort = (field) => {
+    if (sortField === field) {
+      setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
+    } else {
+      setSortField(field);
+      setSortOrder('asc');
+    }
+  };
+
+  // ✅ Aplicar ordenamiento a los items (que ya vienen filtrados del backend)
+  const sortedItems = [...items].sort((a, b) => {
+    if (!sortField) return 0;
     
+    let aVal = a[sortField];
+    let bVal = b[sortField];
+
+    // Manejar nulos o indefinidos
+    if (aVal === null || aVal === undefined) aVal = '';
+    if (bVal === null || bVal === undefined) bVal = '';
+
+    if (typeof aVal === 'string') {
+      return sortOrder === 'asc' 
+        ? aVal.localeCompare(bVal) 
+        : bVal.localeCompare(aVal);
+    }
+    return sortOrder === 'asc' ? aVal - bVal : bVal - aVal;
+  });
+
+  // ✅ Icono de ordenamiento
+  const renderSortIcon = (field) => {
+    if (sortField !== field) return null;
+    return sortOrder === 'asc' 
+      ? <FiArrowUp className="w-3 h-3 inline ml-1" /> 
+      : <FiArrowDown className="w-3 h-3 inline ml-1" />;
+  };
+
+  const handleCreateClick = () => {
     setFormData({
       nombre: '',
       codigo: '',
@@ -148,7 +184,6 @@ export default function Productos() {
     setShowEditModal(true);
   };
 
-  // ✅ Abrir modal en modo "editar"
   const handleEdit = (item) => {
     if (!canEdit()) {
       toast.error('❌ No tienes permisos para editar productos');
@@ -173,7 +208,6 @@ export default function Productos() {
     setShowEditModal(true);
   };
 
-  // ✅ Guardar (crear o editar)
   const handleSave = async (e) => {
     e.preventDefault();
     
@@ -268,7 +302,6 @@ export default function Productos() {
           </p>
         </div>
         <div className="flex gap-2">
-          {/* ✅ Botón de Nuevo Producto - SIEMPRE VISIBLE (temporal) */}
           <button
             onClick={handleCreateClick}
             className="btn-neon text-white flex items-center gap-2 px-4 py-2"
@@ -346,16 +379,43 @@ export default function Productos() {
         <table className="w-full text-left">
           <thead>
             <tr className="border-b border-white/10 bg-white/5">
-              <th className="px-3 py-3 text-xs text-gray-400 uppercase">{t('products.code')}</th>
-              <th className="px-3 py-3 text-xs text-gray-400 uppercase">Producto</th>
-              <th className="px-3 py-3 text-xs text-gray-400 uppercase hidden md:table-cell">{t('products.category')}</th>
-              <th className="px-3 py-3 text-xs text-gray-400 uppercase">{t('products.stock')}</th>
-              <th className="px-3 py-3 text-xs text-gray-400 uppercase hidden sm:table-cell">{t('products.price')}</th>
-              <th className="px-3 py-3 text-xs text-gray-400 uppercase">{t('products.warehouse')}</th>
+              <th 
+                className="px-3 py-3 text-xs text-gray-400 uppercase cursor-pointer hover:text-white transition-colors"
+                onClick={() => handleSort('codigo')}
+              >
+                {t('products.code')} {renderSortIcon('codigo')}
+              </th>
+              <th 
+                className="px-3 py-3 text-xs text-gray-400 uppercase cursor-pointer hover:text-white transition-colors"
+                onClick={() => handleSort('nombre')}
+              >
+                Producto {renderSortIcon('nombre')}
+              </th>
+              <th 
+                className="px-3 py-3 text-xs text-gray-400 uppercase cursor-pointer hover:text-white transition-colors hidden md:table-cell"
+                onClick={() => handleSort('categoria')}
+              >
+                {t('products.category')} {renderSortIcon('categoria')}
+              </th>
+              <th 
+                className="px-3 py-3 text-xs text-gray-400 uppercase cursor-pointer hover:text-white transition-colors"
+                onClick={() => handleSort('stock')}
+              >
+                {t('products.stock')} {renderSortIcon('stock')}
+              </th>
+              <th 
+                className="px-3 py-3 text-xs text-gray-400 uppercase cursor-pointer hover:text-white transition-colors hidden sm:table-cell"
+                onClick={() => handleSort('precio')}
+              >
+                {t('products.price')} {renderSortIcon('precio')}
+              </th>
+              <th className="px-3 py-3 text-xs text-gray-400 uppercase">
+                {t('products.warehouse')}
+              </th>
             </tr>
           </thead>
           <tbody>
-            {items.length === 0 ? (
+            {sortedItems.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-4 py-12 text-center text-gray-400">
                   <FiBox className="w-12 h-12 text-gray-600 mx-auto mb-3" />
@@ -363,17 +423,18 @@ export default function Productos() {
                 </td>
               </tr>
             ) : (
-              items.map((item) => (
+              sortedItems.map((item) => (
                 <tr 
                   key={item.id} 
                   className="border-b border-white/5 hover:bg-white/5 transition-colors cursor-pointer"
                   onClick={() => handleRowClick(item)}
                 >
                   <td className="px-3 py-3 text-gray-400 font-mono text-xs whitespace-nowrap">{item.codigo}</td>
+                  {/* ✅ Tooltip para ver el nombre completo */}
                   <td className="px-3 py-3 text-white text-sm max-w-[280px]">
-                    <div className="font-medium break-words">{item.nombre}</div>
+                    <div className="font-medium break-words" title={item.nombre}>{item.nombre}</div>
                     {item.descripcion && item.descripcion !== item.nombre && (
-                      <div className="text-gray-400 text-xs mt-0.5 break-words">{item.descripcion}</div>
+                      <div className="text-gray-400 text-xs mt-0.5 break-words" title={item.descripcion}>{item.descripcion}</div>
                     )}
                   </td>
                   <td className="px-3 py-3 text-gray-400 text-sm hidden md:table-cell whitespace-nowrap">{item.categoria}</td>
@@ -427,7 +488,7 @@ export default function Productos() {
             <div className="flex justify-between items-center mb-4">
               <h2 className="text-lg font-semibold text-white flex items-center gap-2">
                 <FiBox className="w-5 h-5 text-neon-blue" />
-                <span className="truncate">{selectedItem.nombre}</span>
+                <span className="truncate" title={selectedItem.nombre}>{selectedItem.nombre}</span>
               </h2>
               <button onClick={() => setShowActionsModal(false)} className="p-2 rounded-lg text-gray-400 hover:text-white">
                 <FiX className="w-5 h-5" />
