@@ -1,38 +1,90 @@
 // frontend/src/lib/jarvis/speech.js
 // Utilidades de voz para JARVIS
 
-export function speak(text) {
+// ✅ NUEVO: Desbloquear el motor de voz en móviles (iOS)
+export function unlockSpeech() {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    // Susurro inaudible para desbloquear el motor de audio
+    const u = new SpeechSynthesisUtterance(' ');
+    u.volume = 0;
+    window.speechSynthesis.speak(u);
+  } catch (e) {}
+}
+
+// ✅ NUEVO: Esperar a que las voces estén cargadas (iOS tarda)
+function getVoicesAsync() {
+  return new Promise((resolve) => {
+    let voices = window.speechSynthesis.getVoices();
+    if (voices.length > 0) {
+      resolve(voices);
+      return;
+    }
+    // Si no hay voces, esperar al evento
+    let resolved = false;
+    const timer = setTimeout(() => {
+      if (!resolved) {
+        resolved = true;
+        resolve(window.speechSynthesis.getVoices());
+      }
+    }, 1000);
+
+    window.speechSynthesis.onvoiceschanged = () => {
+      if (!resolved) {
+        resolved = true;
+        clearTimeout(timer);
+        resolve(window.speechSynthesis.getVoices());
+      }
+    };
+  });
+}
+
+export async function speak(text) {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  
   try { window.speechSynthesis.cancel(); } catch (e) {}
+  
+  const voices = await getVoicesAsync();
   const utterance = new SpeechSynthesisUtterance(text);
-  const voices = window.speechSynthesis.getVoices();
+  
+  // Buscar la mejor voz en español disponible
   let selectedVoice = voices.find(v => v.lang === 'es-ES' && v.name.includes('Google'));
   if (!selectedVoice) selectedVoice = voices.find(v => v.lang === 'es-ES');
+  if (!selectedVoice) selectedVoice = voices.find(v => v.lang.includes('es'));
   if (!selectedVoice) selectedVoice = voices.find(v => v.lang === 'en-GB');
   if (!selectedVoice) selectedVoice = voices[0];
+  
   if (selectedVoice) utterance.voice = selectedVoice;
+  
+  // ✅ Ajustes para iOS: rate y pitch ligeramente más altos suenan mejor
   utterance.rate = 1.0;
   utterance.pitch = 0.9;
+  utterance.volume = 1.0; // Asegurar volumen
+  
   window.speechSynthesis.speak(utterance);
 }
 
-// ✅ NUEVO: variante que resuelve la promesa cuando termina de hablar
 export function speakAsync(text) {
-  return new Promise((resolve) => {
+  return new Promise(async (resolve) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       resolve();
       return;
     }
     try { window.speechSynthesis.cancel(); } catch (e) {}
+    
+    const voices = await getVoicesAsync();
     const utterance = new SpeechSynthesisUtterance(text);
-    const voices = window.speechSynthesis.getVoices();
+    
     let selectedVoice = voices.find(v => v.lang === 'es-ES' && v.name.includes('Google'));
     if (!selectedVoice) selectedVoice = voices.find(v => v.lang === 'es-ES');
+    if (!selectedVoice) selectedVoice = voices.find(v => v.lang.includes('es'));
     if (!selectedVoice) selectedVoice = voices.find(v => v.lang === 'en-GB');
     if (!selectedVoice) selectedVoice = voices[0];
+    
     if (selectedVoice) utterance.voice = selectedVoice;
     utterance.rate = 1.0;
     utterance.pitch = 0.9;
+    
     utterance.onend = () => resolve();
     utterance.onerror = () => resolve();
     window.speechSynthesis.speak(utterance);
@@ -68,7 +120,6 @@ export function setupRecognition({ onStart, onResult, onError, onEnd }) {
   return recognition;
 }
 
-// ✅ Reconocimiento pasivo continuo (wake word)
 export function setupPassiveRecognition({ onWake, onError, onStatusChange }) {
   const recognition = buildRecognition();
   if (!recognition) return null;
@@ -128,7 +179,6 @@ export function setupPassiveRecognition({ onWake, onError, onStatusChange }) {
   };
 }
 
-// ✅ NUEVO: detección de iOS
 export function isIOS() {
   if (typeof window === 'undefined') return false;
   const ua = window.navigator.userAgent || '';

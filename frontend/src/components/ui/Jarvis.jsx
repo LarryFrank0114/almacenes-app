@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import { FiMic, FiMicOff, FiX, FiPower, FiInfo, FiTrash2 } from 'react-icons/fi';
-import { speak, speakAsync, setupRecognition, setupPassiveRecognition, isIOS } from '../../lib/jarvis/speech';
+import { speak, speakAsync, unlockSpeech, setupRecognition, setupPassiveRecognition, isIOS } from '../../lib/jarvis/speech';
 import { parseCommand } from '../../lib/jarvis/intents';
 import {
   actionStockProducto,
@@ -62,12 +62,19 @@ export default function Jarvis() {
     setMessages(prev => [...prev, { sender, text, id: Date.now() + Math.random() }]);
   }, []);
 
-  // ✅ Cargar historial al montar
+  // ✅ Cargar historial al montar y detectar iOS
   useEffect(() => {
     const saved = loadHistory();
     if (saved.length > 0) setMessages(saved);
     setIsIOSDevice(isIOS());
   }, []);
+
+  // ✅ AUTO-OPEN: Si la URL trae ?jarvis=true, abrir el panel
+  useEffect(() => {
+    if (router.isReady && router.query.jarvis === 'true') {
+      setIsOpen(true);
+    }
+  }, [router.isReady, router.query.jarvis]);
 
   // ✅ Guardar historial cada vez que cambia
   useEffect(() => {
@@ -169,6 +176,10 @@ export default function Jarvis() {
   const handleCommand = async (text, parsed = null) => {
     if (isProcessing) return;
     setIsProcessing(true);
+    
+    // ✅ Desbloquear audio al interactuar
+    unlockSpeech();
+
     const { intent, entities } = parsed || parseCommand(text);
     let result = { text: '', route: '' };
 
@@ -259,6 +270,7 @@ export default function Jarvis() {
   };
 
   const startListening = () => {
+    unlockSpeech(); // Desbloquear en el primer toque
     if (recognitionRef.current && !isListening) {
       setTranscript('');
       try { recognitionRef.current.start(); } catch (e) { console.error(e); }
@@ -273,6 +285,7 @@ export default function Jarvis() {
 
   const handleTextSubmit = (e) => {
     e.preventDefault();
+    unlockSpeech(); // Desbloquear al enviar texto
     const input = e.target.elements.cmd;
     const val = input.value.trim();
     if (!val) return;
@@ -315,7 +328,6 @@ export default function Jarvis() {
 
       {isOpen && (
         <div className="fixed bottom-24 right-6 z-50 w-80 md:w-96 glass rounded-2xl border border-neon-blue/30 shadow-2xl overflow-hidden flex flex-col max-h-[560px]">
-          {/* Header */}
           <div className="flex justify-between items-center p-4 border-b border-white/10 bg-black/40">
             <h3 className="text-white font-semibold flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-neon-green animate-pulse"></span>
@@ -327,11 +339,7 @@ export default function Jarvis() {
               )}
             </h3>
             <div className="flex items-center gap-2">
-              <button
-                onClick={handleClearHistory}
-                className="text-gray-500 hover:text-red-400 transition-colors"
-                title="Limpiar historial"
-              >
+              <button onClick={handleClearHistory} className="text-gray-500 hover:text-red-400 transition-colors" title="Limpiar historial">
                 <FiTrash2 className="w-4 h-4" />
               </button>
               <button onClick={() => setIsOpen(false)} className="text-gray-400 hover:text-white">
@@ -340,7 +348,6 @@ export default function Jarvis() {
             </div>
           </div>
 
-          {/* Mensajes */}
           <div className="flex-1 p-4 overflow-y-auto space-y-3">
             {messages.length === 0 && (
               <p className="text-gray-400 text-sm text-center">
@@ -352,9 +359,7 @@ export default function Jarvis() {
             {messages.map((msg) => (
               <div key={msg.id} className={`flex ${msg.sender === 'Tú' ? 'justify-end' : 'justify-start'}`}>
                 <div className={`p-2 rounded-lg text-sm max-w-[80%] ${
-                  msg.sender === 'Tú'
-                    ? 'bg-neon-blue/20 text-white'
-                    : 'bg-white/10 text-gray-300'
+                  msg.sender === 'Tú' ? 'bg-neon-blue/20 text-white' : 'bg-white/10 text-gray-300'
                 }`}>
                   <p className="text-xs text-gray-500 mb-1">{msg.sender}</p>
                   {msg.text}
@@ -363,12 +368,12 @@ export default function Jarvis() {
             ))}
           </div>
 
-          {/* ✅ Chips de comandos rápidos */}
           <div className="px-4 pb-2 flex flex-wrap gap-1.5">
             {QUICK_CHIPS.map(chip => (
               <button
                 key={chip.label}
                 onClick={() => {
+                  unlockSpeech();
                   addMessage('Tú', chip.cmd);
                   handleCommand(chip.cmd);
                 }}
@@ -380,33 +385,23 @@ export default function Jarvis() {
             ))}
           </div>
 
-          {/* Input texto */}
           <div className="px-4 pb-2">
             <form onSubmit={handleTextSubmit} className="flex gap-2">
-              <input
-                name="cmd"
-                type="text"
-                placeholder="Escribe un comando..."
-                className="input-glass flex-1 text-sm"
-                autoComplete="off"
-              />
+              <input name="cmd" type="text" placeholder="Escribe un comando..." className="input-glass flex-1 text-sm" autoComplete="off" />
               <button type="submit" className="px-3 py-2 rounded-xl bg-neon-blue/20 text-neon-blue text-sm hover:bg-neon-blue/30 transition-colors">
                 Enviar
               </button>
             </form>
           </div>
 
-          {/* Controles */}
           <div className="p-4 border-t border-white/10 bg-black/40 flex justify-center items-center gap-3">
             <button
               onClick={isListening ? stopListening : startListening}
               disabled={isProcessing}
               className={`p-4 rounded-full transition-all ${
-                isListening
-                  ? 'bg-red-500/20 text-red-400 animate-pulse'
-                  : isProcessing
-                    ? 'bg-gray-700/50 text-gray-500 cursor-wait'
-                    : 'bg-neon-blue/20 text-neon-blue hover:bg-neon-blue/30'
+                isListening ? 'bg-red-500/20 text-red-400 animate-pulse'
+                : isProcessing ? 'bg-gray-700/50 text-gray-500 cursor-wait'
+                : 'bg-neon-blue/20 text-neon-blue hover:bg-neon-blue/30'
               }`}
               title="Hablar"
             >
@@ -417,19 +412,14 @@ export default function Jarvis() {
               <button
                 onClick={toggleWake}
                 className={`p-3 rounded-full transition-all ${
-                  wakeEnabled
-                    ? 'bg-neon-green/20 text-neon-green'
-                    : 'bg-white/5 text-gray-400 hover:text-white'
+                  wakeEnabled ? 'bg-neon-green/20 text-neon-green' : 'bg-white/5 text-gray-400 hover:text-white'
                 }`}
                 title={wakeEnabled ? 'Desactivar escucha pasiva' : 'Activar escucha pasiva (di "Jarvis")'}
               >
                 <FiPower className="w-6 h-6" />
               </button>
             ) : (
-              <div
-                className="p-3 rounded-full bg-white/5 text-gray-500 cursor-help"
-                title="La escucha pasiva no está disponible en iOS. Use el botón del micrófono."
-              >
+              <div className="p-3 rounded-full bg-white/5 text-gray-500 cursor-help" title="La escucha pasiva no está disponible en iOS. Use el botón del micrófono.">
                 <FiInfo className="w-6 h-6" />
               </div>
             )}
