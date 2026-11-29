@@ -118,6 +118,23 @@ export async function actionStockProducto({ producto }) {
   }
 }
 
+// ✅ NUEVO: Mostrar productos de una categoría específica
+export async function actionCategoriaProductos({ categoria }) {
+  try {
+    // Buscamos productos que tengan esa categoría
+    const res = await itemService.getAll({ categoria: categoria, limit: 500 });
+    const data = Array.isArray(res.data) ? res.data : (res.data?.data || []);
+
+    return {
+      text: responses.categoriaProductos({ categoria, count: data.length }),
+      route: `/productos?search=${encodeURIComponent(categoria)}`, // Redirige a la búsqueda general
+    };
+  } catch (e) {
+    console.error('actionCategoriaProductos', e);
+    return { text: responses.error() };
+  }
+}
+
 // ✅ 3) Último movimiento
 export async function actionUltimoMovimiento() {
   try {

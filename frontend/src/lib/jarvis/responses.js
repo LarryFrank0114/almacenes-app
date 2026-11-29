@@ -2,13 +2,12 @@
 
 export const responses = {
   saludo: () => 'Hola, señor. ¿En qué puedo ayudarle hoy?',
-  unknown: () => 'Lo siento, no he entendido el comando. Puede decirme: "stock de cemento", "precio del cemento", "quién hizo el último movimiento", "cuántos productos hay", o "registra una salida de 10 cementos para la obra A".',
+  unknown: () => 'Lo siento, no he entendido el comando. Puede decirme: "stock de cemento", "precio del cemento", "muéstrame categoría diario", "quién hizo el último movimiento", o "registra una salida de 10 cementos para la obra A".',
   
   stockProducto: ({ producto, cantidad, unidad }) => `El producto ${producto} tiene ${cantidad} ${unidad || 'unidades'} disponibles, señor.`,
   stockProductoNoEncontrado: ({ producto }) => `No encontré coincidencias para "${producto}", señor.`,
   stockProductoMultiples: ({ producto, count }) => `Encontré ${count} coincidencias para "${producto}", señor. Abriendo la búsqueda.`,
   
-  // ✅ NUEVOS COMANDOS
   precioProducto: ({ producto, precio, moneda }) => `El precio de ${producto} es de ${moneda || 'S/'} ${precio}, señor.`,
   precioProductoNoEncontrado: ({ producto }) => `No encontré el producto "${producto}" para consultar su precio, señor.`,
   ultimoMovimiento: ({ usuario, tipo, producto, fecha }) => `El último movimiento fue una ${tipo} de ${producto}, registrado por ${usuario} el ${fecha}, señor.`,
@@ -42,6 +41,13 @@ export const responses = {
     const lista = items.map(i => criterio === 'stock' ? `${i.nombre} con ${i.stock} ${i.unidad_medida || 'unidades'}` : `${i.nombre} a ${i.precio} soles`).join(', ');
     return `Los productos con más ${criterio === 'stock' ? 'stock' : 'precio'} son: ${lista}.`;
   },
+  
+  // ✅ NUEVO: Respuesta para categoría de productos
+  categoriaProductos: ({ categoria, count }) => {
+    if (count === 0) return `No encontré productos en la categoría "${categoria}", señor.`;
+    return `Encontré ${count} productos en la categoría "${categoria}". Abriendo la lista, señor.`;
+  },
+
   proactiveGreeting: ({ stockBajoCount, movimientosHoy }) => {
     const partes = [];
     if (stockBajoCount > 0) partes.push(`${stockBajoCount} producto(s) con stock bajo`);
@@ -51,7 +57,6 @@ export const responses = {
   },
   error: () => 'Lo siento, señor. Ocurrió un error al consultar los datos.',
   
-  // Ejecutor
   movProductoNoEncontrado: ({ producto }) => `No encontré el producto "${producto}", señor. Por favor, sea más específico.`,
   movProductoMultiples: ({ producto, count }) => `Encontré ${count} productos que coinciden con "${producto}", señor. Por favor, sea más específico.`,
   movSalidaConfirmar: ({ producto, cantidad, unidad, destino, stockActual }) => `Entendido, señor. Salida de ${cantidad} ${unidad || 'unidades'} de ${producto} para ${destino}. Stock actual: ${stockActual}. ¿Confirma?`,

@@ -23,6 +23,7 @@ import {
   prepareMovSalida, 
   prepareMovEntrada, 
   executeMovimiento, 
+  actionCategoriaProductos, // ✅ Agregar
   cancelMovimiento 
 } from '../../lib/jarvis/actions';
 import { setPendingAction, getPendingAction, clearPendingAction, hasPendingAction } from '../../lib/jarvis/executor';
@@ -222,6 +223,7 @@ export default function Jarvis() {
         case 'TOP_PRODUCTOS': result = await actionTopProductos(entities); break;
         case 'NAV': result = actionNav(entities); break;
         case 'SALUDO': result = actionSaludo(); break;
+        case 'CATEGORIA_PRODUCTOS': result = await actionCategoriaProductos(entities); break;
         default: result = { text: responses.unknown() };
       }
     } catch (e) {

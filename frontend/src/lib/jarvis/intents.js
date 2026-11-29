@@ -34,18 +34,24 @@ export function parseCommand(rawText) {
     return { intent: 'MOV_ENTRADA', entities: { cantidad: parseFloat(entradaMatch[1].replace(',', '.')), producto: entradaMatch[2].trim(), proveedor: entradaMatch[3].trim() } };
   }
 
-  // ✅ NUEVO: Precio de producto
+  // ✅ NUEVO: Mostrar productos de una categoría
+  const categoriaProductosMatch = text.match(/(?:muestrame|ver|productos|lista)\s+(?:la\s+)?categoria\s+(.+)$/);
+  if (categoriaProductosMatch) {
+    return { intent: 'CATEGORIA_PRODUCTOS', entities: { categoria: categoriaProductosMatch[1].trim() } };
+  }
+
+  // Precio de producto
   const precioMatch = text.match(/(?:precio|cuanto cuesta|costo)\s+(?:de|del)\s+(.+?)(?:\?|$)/);
   if (precioMatch) {
     return { intent: 'PRECIO_PRODUCTO', entities: { producto: precioMatch[1].trim() } };
   }
 
-  // ✅ NUEVO: Último movimiento
+  // Último movimiento
   if (text.includes('quien hizo') || text.includes('ultimo movimiento') || text.includes('quien registro')) {
     return { intent: 'ULTIMO_MOVIMIENTO', entities: {} };
   }
 
-  // ✅ NUEVO: Quién soy
+  // Quién soy
   if (text.includes('quien soy') || text.includes('mi nombre') || text.includes('mi usuario')) {
     return { intent: 'QUIEN_SOY', entities: {} };
   }
@@ -84,14 +90,10 @@ export function parseCommand(rawText) {
   }
 
   // Stock de un producto
-  // ✅ Ahora acepta "stock de", "cantidad de", "cuanto hay de"
-const stockMatch = text.match(/(?:stock|cantidad|cuanto hay)\s+(?:de|del|para)\s+(.+?)(?:\?|$)/);
-if (stockMatch) {
-  return {
-    intent: 'STOCK_PRODUCTO',
-    entities: { producto: stockMatch[1].trim() },
-  };
-}
+  const stockMatch = text.match(/(?:stock|cantidad|cuanto hay)\s+(?:de|del|para)\s+(.+?)(?:\?|$)/);
+  if (stockMatch) {
+    return { intent: 'STOCK_PRODUCTO', entities: { producto: stockMatch[1].trim() } };
+  }
 
   // Navegación
   if (text.includes('producto') || text.includes('inventario')) return { intent: 'NAV', entities: { route: '/productos', response: 'Abriendo el módulo de productos, señor.' } };
