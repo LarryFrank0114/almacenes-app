@@ -6,7 +6,7 @@ import { FiMic, FiMicOff, FiX, FiPower, FiInfo, FiTrash2 } from 'react-icons/fi'
 import { speak, speakAsync, unlockSpeech, setupRecognition, setupPassiveRecognition, isIOS } from '../../lib/jarvis/speech';
 // ✅ Asegúrate de importar getIntent aquí
 import { 
-  getIntent, 
+  processarComandoIA, 
   actionStockProducto, 
   actionTotalProductos, 
   actionMovimientosRango, 
@@ -102,7 +102,7 @@ export default function Jarvis() {
 
         let parsed = null;
         for (const alt of alternatives) {
-          const p = await getIntent(alt); // ✅ Consulta IA o Fallback
+          const p = await procesarComandoIA(alt); // ✅ Consulta IA o Fallback
           if (p.intent !== 'UNKNOWN') {
             parsed = { ...p, originalText: alt };
             break;
@@ -171,7 +171,7 @@ export default function Jarvis() {
     unlockSpeech();
 
     // ✅ Si no viene parseado, llamamos a la IA (o reglas locales)
-    const { intent, entities } = parsed || await getIntent(text);
+    const { intent, entities } = parsed || await procesarComandoIA(text);
     let result = { text: '', route: '' };
 
     try {
