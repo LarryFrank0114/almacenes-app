@@ -16,6 +16,29 @@ export function speak(text) {
   window.speechSynthesis.speak(utterance);
 }
 
+// ✅ NUEVO: variante que resuelve la promesa cuando termina de hablar
+export function speakAsync(text) {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      resolve();
+      return;
+    }
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+    const utterance = new SpeechSynthesisUtterance(text);
+    const voices = window.speechSynthesis.getVoices();
+    let selectedVoice = voices.find(v => v.lang === 'es-ES' && v.name.includes('Google'));
+    if (!selectedVoice) selectedVoice = voices.find(v => v.lang === 'es-ES');
+    if (!selectedVoice) selectedVoice = voices.find(v => v.lang === 'en-GB');
+    if (!selectedVoice) selectedVoice = voices[0];
+    if (selectedVoice) utterance.voice = selectedVoice;
+    utterance.rate = 1.0;
+    utterance.pitch = 0.9;
+    utterance.onend = () => resolve();
+    utterance.onerror = () => resolve();
+    window.speechSynthesis.speak(utterance);
+  });
+}
+
 function buildRecognition() {
   if (typeof window === 'undefined') return null;
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -45,14 +68,13 @@ export function setupRecognition({ onStart, onResult, onError, onEnd }) {
   return recognition;
 }
 
-// ✅ NUEVO: reconocimiento pasivo continuo para wake word "Jarvis"
-// Detecta la palabra "Jarvis" y llama a onWake para activar el modo activo.
+// ✅ Reconocimiento pasivo continuo (wake word)
 export function setupPassiveRecognition({ onWake, onError, onStatusChange }) {
   const recognition = buildRecognition();
   if (!recognition) return null;
 
   recognition.continuous = true;
-  recognition.interimResults = true; // necesitamos interim para detectar rápido
+  recognition.interimResults = true;
 
   let stopped = false;
   let restartTimer = null;
@@ -60,13 +82,11 @@ export function setupPassiveRecognition({ onWake, onError, onStatusChange }) {
   const triggerWake = () => {
     if (stopped) return;
     onStatusChange?.('wake_detected');
-    // Pausa el pasivo mientras el activo escucha
     try { recognition.stop(); } catch (e) {}
     onWake?.();
   };
 
   recognition.onresult = (event) => {
-    // Revisar todos los resultados (finales e interim)
     for (let i = event.resultIndex; i < event.results.length; i++) {
       const transcript = event.results[i][0].transcript.toLowerCase();
       if (/\bjarvis\b/.test(transcript)) {
@@ -77,7 +97,6 @@ export function setupPassiveRecognition({ onWake, onError, onStatusChange }) {
   };
 
   recognition.onerror = (event) => {
-    // 'no-speech' y 'aborted' son normales en continuo
     if (event.error === 'no-speech' || event.error === 'aborted') return;
     onError?.(event);
   };
@@ -87,7 +106,6 @@ export function setupPassiveRecognition({ onWake, onError, onStatusChange }) {
       onStatusChange?.('stopped');
       return;
     }
-    // Chrome corta el continuo cada ~60s. Reiniciar automáticamente.
     restartTimer = setTimeout(() => {
       if (!stopped) {
         try { recognition.start(); } catch (e) {}
@@ -108,4 +126,12 @@ export function setupPassiveRecognition({ onWake, onError, onStatusChange }) {
       onStatusChange?.('stopped');
     },
   };
+}
+
+// ✅ NUEVO: detección de iOS
+export function isIOS() {
+  if (typeof window === 'undefined') return false;
+  const ua = window.navigator.userAgent || '';
+  return /iPad|iPhone|iPod/.test(ua) 
+    || (window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1);
 }

@@ -2,8 +2,8 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
-import { FiMic, FiMicOff, FiX, FiPower } from 'react-icons/fi';
-import { speak, setupRecognition, setupPassiveRecognition } from '../../lib/jarvis/speech';
+import { FiMic, FiMicOff, FiX, FiPower, FiInfo } from 'react-icons/fi';
+import { speak, speakAsync, setupRecognition, setupPassiveRecognition, isIOS } from '../../lib/jarvis/speech';
 import { parseCommand } from '../../lib/jarvis/intents';
 import {
   actionStockProducto,
@@ -37,9 +37,10 @@ export default function Jarvis() {
   const [messages, setMessages] = useState([]);
   const [isProcessing, setIsProcessing] = useState(false);
 
-  // ✅ Wake word
+  // ✅ Wake word + detección iOS
   const [wakeEnabled, setWakeEnabled] = useState(false);
-  const [wakeStatus, setWakeStatus] = useState('stopped'); // stopped | listening | wake_detected
+  const [wakeStatus, setWakeStatus] = useState('stopped');
+  const [isIOSDevice, setIsIOSDevice] = useState(false);
 
   const recognitionRef = useRef(null);
   const passiveRef = useRef(null);
@@ -47,6 +48,11 @@ export default function Jarvis() {
 
   const addMessage = useCallback((sender, text) => {
     setMessages(prev => [...prev, { sender, text, id: Date.now() + Math.random() }]);
+  }, []);
+
+  // ✅ Detectar iOS al montar
+  useEffect(() => {
+    setIsIOSDevice(isIOS());
   }, []);
 
   // ============ RECONOCIMIENTO ACTIVO (botón micrófono) ============
@@ -77,35 +83,50 @@ export default function Jarvis() {
       onError: (event) => {
         console.error('Error de reconocimiento:', event.error);
         setIsListening(false);
-        addMessage('Sistema', `Error: ${event.error}`);
+        // ✅ En iOS, 'aborted' ocurre si hay conflicto con TTS o pasivo. Silenciarlo.
+        if (event.error === 'aborted') {
+          addMessage('Sistema', 'Micrófono interrumpido, intente de nuevo.');
+        } else if (event.error === 'no-speech') {
+          addMessage('Sistema', 'No se detectó voz.');
+        } else {
+          addMessage('Sistema', `Error: ${event.error}`);
+        }
       },
       onEnd: () => {
         setIsListening(false);
-        // Si wake está activo, reanudar el pasivo tras el activo
-        if (wakeEnabledRef.current && passiveRef.current) {
+        // Reanudar pasivo solo si NO es iOS (en iOS está deshabilitado)
+        if (!isIOSDevice && wakeEnabledRef.current && passiveRef.current) {
           setTimeout(() => {
             try { passiveRef.current.start(); } catch (e) {}
           }, 600);
         }
       },
     });
-  }, [addMessage]);
+  }, [addMessage, isIOSDevice]);
 
-  // ============ WAKE WORD (escucha pasiva) ============
+  // ============ WAKE WORD (solo no-iOS) ============
   useEffect(() => {
     wakeEnabledRef.current = wakeEnabled;
+
+    // ✅ Si es iOS, forzar apagado
+    if (isIOSDevice && wakeEnabled) {
+      setWakeEnabled(false);
+      return;
+    }
+
     if (wakeEnabled) {
       if (!passiveRef.current) {
         passiveRef.current = setupPassiveRecognition({
-          onWake: () => {
-            // Detener pasivo y activar micrófono activo
+          onWake: async () => {
             addMessage('Sistema', 'Wake word detectada. Escuchando comando...');
-            speak('Le escucho, señor.');
+            // ✅ Esperar a que termine de hablar antes de abrir micrófono
+            await speakAsync('Le escucho, señor.');
+            // ✅ Espera extra para liberar el micrófono
             setTimeout(() => {
               if (recognitionRef.current) {
                 try { recognitionRef.current.start(); } catch (e) {}
               }
-            }, 500);
+            }, isIOSDevice ? 2000 : 300);
           },
           onError: (event) => {
             console.error('Error wake:', event.error);
@@ -118,9 +139,9 @@ export default function Jarvis() {
       try { passiveRef.current?.stop(); } catch (e) {}
       setWakeStatus('stopped');
     }
-  }, [wakeEnabled, addMessage]);
+  }, [wakeEnabled, isIOSDevice, addMessage]);
 
-  // ============ HANDLER CENTRAL DE COMANDOS ============
+  // ============ HANDLER CENTRAL ============
   const handleCommand = async (text, parsed = null) => {
     if (isProcessing) return;
     setIsProcessing(true);
@@ -129,7 +150,6 @@ export default function Jarvis() {
 
     try {
       switch (intent) {
-        // === EJECUTOR ===
         case 'MOV_SALIDA': {
           if (!isAdmin()) {
             result = { text: 'Lo siento, señor. Solo los administradores pueden registrar movimientos.' };
@@ -138,10 +158,8 @@ export default function Jarvis() {
           const prep = await prepareMovSalida(entities);
           if (prep.type === 'pending') {
             setPendingAction(prep.pendingAction);
-            result = { text: prep.text };
-          } else {
-            result = { text: prep.text };
           }
+          result = { text: prep.text };
           break;
         }
         case 'MOV_ENTRADA': {
@@ -152,10 +170,8 @@ export default function Jarvis() {
           const prep = await prepareMovEntrada(entities);
           if (prep.type === 'pending') {
             setPendingAction(prep.pendingAction);
-            result = { text: prep.text };
-          } else {
-            result = { text: prep.text };
           }
+          result = { text: prep.text };
           break;
         }
         case 'CONFIRMAR': {
@@ -177,8 +193,6 @@ export default function Jarvis() {
           result = cancelMovimiento();
           break;
         }
-
-        // === CONSULTAS ===
         case 'STOCK_PRODUCTO':
           result = await actionStockProducto(entities);
           break;
@@ -242,6 +256,10 @@ export default function Jarvis() {
   };
 
   const toggleWake = () => {
+    if (isIOSDevice) {
+      addMessage('Sistema', 'La escucha pasiva no está disponible en iOS. Use el botón del micrófono.');
+      return;
+    }
     const next = !wakeEnabled;
     setWakeEnabled(next);
     if (next) {
@@ -271,7 +289,7 @@ export default function Jarvis() {
             <h3 className="text-white font-semibold flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-neon-green animate-pulse"></span>
               JARVIS
-              {wakeEnabled && (
+              {wakeEnabled && !isIOSDevice && (
                 <span className="text-xs text-neon-blue ml-2">
                   {wakeStatus === 'listening' ? '🎙️ Pasivo activo' : wakeStatus === 'wake_detected' ? '⚡ Activado' : ''}
                 </span>
@@ -286,7 +304,9 @@ export default function Jarvis() {
           <div className="flex-1 p-4 overflow-y-auto space-y-3">
             {messages.length === 0 && (
               <p className="text-gray-400 text-sm text-center">
-                Presiona el micrófono, escribe un comando, o activa la escucha pasiva con "Jarvis".
+                {isIOSDevice
+                  ? 'Presiona el micrófono o escribe un comando.'
+                  : 'Presiona el micrófono, escribe un comando, o activa la escucha pasiva con "Jarvis".'}
               </p>
             )}
             {messages.map((msg) => (
@@ -336,18 +356,27 @@ export default function Jarvis() {
               {isListening ? <FiMicOff className="w-8 h-8" /> : <FiMic className="w-8 h-8" />}
             </button>
 
-            {/* ✅ Toggle Wake Word */}
-            <button
-              onClick={toggleWake}
-              className={`p-3 rounded-full transition-all ${
-                wakeEnabled
-                  ? 'bg-neon-green/20 text-neon-green'
-                  : 'bg-white/5 text-gray-400 hover:text-white'
-              }`}
-              title={wakeEnabled ? 'Desactivar escucha pasiva' : 'Activar escucha pasiva (di "Jarvis")'}
-            >
-              <FiPower className="w-6 h-6" />
-            </button>
+            {/* ✅ Toggle Wake Word: OCULTO en iOS */}
+            {!isIOSDevice ? (
+              <button
+                onClick={toggleWake}
+                className={`p-3 rounded-full transition-all ${
+                  wakeEnabled
+                    ? 'bg-neon-green/20 text-neon-green'
+                    : 'bg-white/5 text-gray-400 hover:text-white'
+                }`}
+                title={wakeEnabled ? 'Desactivar escucha pasiva' : 'Activar escucha pasiva (di "Jarvis")'}
+              >
+                <FiPower className="w-6 h-6" />
+              </button>
+            ) : (
+              <div 
+                className="p-3 rounded-full bg-white/5 text-gray-500 cursor-help"
+                title="La escucha pasiva no está disponible en iOS. Use el botón del micrófono."
+              >
+                <FiInfo className="w-6 h-6" />
+              </div>
+            )}
           </div>
         </div>
       )}
