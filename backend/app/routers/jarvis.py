@@ -2,7 +2,7 @@
 import os
 import json
 import asyncio
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 from pydantic import BaseModel
 from google import genai
 
@@ -35,13 +35,12 @@ async def parse_command(request: CommandRequest):
         prompt_completo = f"{PROMPT_SISTEMA}\n\nUsuario: {request.text}\nTu JSON:"
         print(f"🚀 Enviando a Gemini: {request.text}")
         
-        # ✅ Envolvemos la llamada en un timeout de 8 segundos
         response = await asyncio.wait_for(
             client.aio.models.generate_content(
                 model="gemini-3.8-flash",
                 contents=prompt_completo
             ),
-            timeout=8.0
+            timeout=6.0
         )
         
         texto_respuesta = response.text.strip()
@@ -54,23 +53,8 @@ async def parse_command(request: CommandRequest):
 
         return json.loads(texto_respuesta)
         
-    except asyncio.TimeoutError:
-        print("🚨 Timeout: Gemini tardó más de 8 segundos (posible bloqueo de Railway).")
-        return fallback_manual(request.text)
     except Exception as e:
-        print(f"🚨 Error en IA: {str(e)}")
-        return fallback_manual(request.text)
-
-def fallback_manual(texto):
-    texto_lower = texto.lower()
-    producto_limpio = texto
-    
-    if "precio" in texto_lower or "cuesta" in texto_lower:
-        producto_limpio = texto_lower.replace("cuanto cuesta", "").replace("cuánto cuesta", "").replace("precio de", "").replace("precio del", "").replace("el", "").replace("la", "").replace("los", "").replace("las", "").replace("?", "").strip()
-        return {"intent": "PRECIO_PRODUCTO", "entities": {"producto": producto_limpio}}
-        
-    elif "stock" in texto_lower or "cantidad" in texto_lower or "cuanto hay" in texto_lower:
-        producto_limpio = texto_lower.replace("stock de", "").replace("stock del", "").replace("cantidad de", "").replace("cuanto hay de", "").replace("cuanto hay", "").replace("el", "").replace("la", "").replace("los", "").replace("las", "").replace("?", "").strip()
-        return {"intent": "STOCK_PRODUCTO", "entities": {"producto": producto_limpio}}
-        
-    return {"intent": "UNKNOWN", "entities": {}}
+        # ✅ Si Gemini falla, NO inventamos nada. Devolvemos UNKNOWN.
+        # El frontend usará intents.js que es exacto.
+        print(f"🚨 Error en IA o Timeout: {str(e)}")
+        return {"intent": "UNKNOWN", "entities": {}}

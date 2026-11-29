@@ -60,7 +60,7 @@ export async function actionPrecioProducto({ producto }) {
   }
 }
 
-// ✅ 2) Stock de producto (Búsqueda tolerante a errores)
+// ✅ 2) Stock de producto (Búsqueda tolerante a errores y URL limpia)
 export async function actionStockProducto({ producto }) {
   try {
     const res = await itemService.getAll({ search: producto, limit: 50 });
@@ -86,25 +86,30 @@ export async function actionStockProducto({ producto }) {
       );
     });
 
+    // ✅ TRUCO: Usamos la primera palabra (ej. "cemento") para la URL
+    // Esto evita que la página de productos busque la frase con errores ("portnd")
+    const palabraBusqueda = producto.split(' ')[0];
+    const searchUrl = `/productos?search=${encodeURIComponent(palabraBusqueda)}`;
+
     if (matches.length === 1) {
       const item = matches[0];
       return {
         text: responses.stockProducto({ producto: item.nombre, cantidad: item.stock, unidad: item.unidad_medida }),
-        route: `/productos?search=${encodeURIComponent(item.nombre)}`,
+        route: searchUrl, // ✅ Usamos la palabra limpia
       };
     }
 
     if (matches.length > 1) {
       return {
         text: responses.stockProductoMultiples({ producto, count: matches.length }),
-        route: `/productos?search=${encodeURIComponent(producto)}`,
+        route: searchUrl, // ✅ Usamos la palabra limpia
       };
     }
 
     const item = data[0];
     return {
       text: responses.stockProducto({ producto: item.nombre, cantidad: item.stock, unidad: item.unidad_medida }),
-      route: `/productos?search=${encodeURIComponent(item.nombre)}`,
+      route: searchUrl, // ✅ Usamos la palabra limpia
     };
 
   } catch (e) {
