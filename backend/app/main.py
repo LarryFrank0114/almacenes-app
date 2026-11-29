@@ -2,7 +2,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from .core.database import engine, Base
-from .routers import almacenes, items, configuracion, usuarios, notificaciones, movimientos, audit_log
+# ✅ Agregamos jarvis a los routers importados
+from .routers import almacenes, items, configuracion, usuarios, notificaciones, movimientos, audit_log, jarvis
 
 app = FastAPI(
     title="Sistema de Gestión de Almacenes",
@@ -37,7 +38,9 @@ app.include_router(configuracion.router)
 app.include_router(usuarios.router)
 app.include_router(notificaciones.router)
 app.include_router(movimientos.router)
-app.include_router(audit_log.router)  # ✅ NUEVO
+app.include_router(audit_log.router)
+# ✅ Registramos el router de JARVIS
+app.include_router(jarvis.router, prefix="/api/jarvis", tags=["jarvis"])
 
 @app.on_event("startup")
 def on_startup():
@@ -53,7 +56,8 @@ def root():
             "items": "/items/",
             "notificaciones": "/notificaciones/",
             "movimientos": "/movimientos/",
-            "audit_log": "/audit-log/"
+            "audit_log": "/audit-log/",
+            "jarvis_ia": "/api/jarvis/parse-command" # ✅ Nuevo endpoint
         }
     }
 
