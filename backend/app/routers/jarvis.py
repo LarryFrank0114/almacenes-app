@@ -1,13 +1,12 @@
 # backend/app/routers/jarvis.py
 import os
 import json
+import asyncio # ✅ NUEVO: Para el timeout
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from google import genai
 
-# Inicializar el cliente de Gemini
 client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
-
 router = APIRouter()
 
 class CommandRequest(BaseModel):
@@ -34,21 +33,20 @@ Intenciones válidas:
 async def parse_command(request: CommandRequest):
     try:
         prompt_completo = f"{PROMPT_SISTEMA}\n\nUsuario: {request.text}\nTu JSON:"
-        
-        # ✅ Print para verificar que la petición llega
         print(f"🚀 Enviando a Gemini: {request.text}")
         
-        # Llamada a Gemini usando el modelo 3.8-flash
-        response = client.models.generate_content(
-            model="gemini-3.8-flash",
-            contents=prompt_completo
+        # ✅ Envolvemos la llamada en un timeout de 8 segundos
+        response = await asyncio.wait_for(
+            client.aio.models.generate_content(
+                model="gemini-3.8-flash",
+                contents=prompt_completo
+            ),
+            timeout=8.0 # Si Google no responde en 8s, cancelamos
         )
         
-        # ✅ Print para ver la respuesta cruda de la IA
         texto_respuesta = response.text.strip()
-        print(f"📥 Respuesta cruda de Gemini: {texto_respuesta}")
+        print(f"📥 Respuesta de Gemini: {texto_respuesta}")
         
-        # Limpieza por si la IA devuelve bloques markdown
         if texto_respuesta.startswith("```json"):
             texto_respuesta = texto_respuesta.replace("```json", "").replace("```", "").strip()
         elif texto_respuesta.startswith("```"):
@@ -56,8 +54,19 @@ async def parse_command(request: CommandRequest):
 
         return json.loads(texto_respuesta)
         
+    except asyncio.TimeoutError:
+        print("🚨 Timeout: Gemini tardó más de 8 segundos (posible bloqueo de Railway).")
+        # Fallback de emergencia local
+        return fallback_manual(request.text)
     except Exception as e:
-        # ✅ Print para ver el error exacto si algo falla
         print(f"🚨 Error en IA: {str(e)}")
-        # Devolvemos UNKNOWN para que el frontend use las reglas locales
-        return {"intent": "UNKNOWN", "entities": {}}
+        return fallback_manual(request.text)
+
+# ✅ Función de respaldo por si la IA falla
+def fallback_manual(texto):
+    texto_lower = texto.lower()
+    if "precio" in texto_lower or "cuesta" in texto_lower:
+        return {"intent": "PRECIO_PRODUCTO", "entities": {"producto": texto}}
+    elif "stock" in texto_lower or "cuanto hay" in texto_lower:
+        return {"intent": "STOCK_PRODUCTO", "entities": {"producto": texto}}
+    return {"intent": "UNKNOWN", "entities": {}}
