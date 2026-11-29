@@ -3,9 +3,9 @@ import os
 import json
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from google import genai # ✅ Nueva librería
+from google import genai
 
-# El cliente se inicializa con la API Key
+# Inicializar el cliente de Gemini
 client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
 router = APIRouter()
@@ -35,14 +35,20 @@ async def parse_command(request: CommandRequest):
     try:
         prompt_completo = f"{PROMPT_SISTEMA}\n\nUsuario: {request.text}\nTu JSON:"
         
-        # ✅ Usamos el modelo recomendado y la nueva sintaxis
+        # ✅ Print para verificar que la petición llega
+        print(f"🚀 Enviando a Gemini: {request.text}")
+        
+        # Llamada a Gemini usando el modelo 3.8-flash
         response = client.models.generate_content(
             model="gemini-3.8-flash",
             contents=prompt_completo
         )
         
+        # ✅ Print para ver la respuesta cruda de la IA
         texto_respuesta = response.text.strip()
+        print(f"📥 Respuesta cruda de Gemini: {texto_respuesta}")
         
+        # Limpieza por si la IA devuelve bloques markdown
         if texto_respuesta.startswith("```json"):
             texto_respuesta = texto_respuesta.replace("```json", "").replace("```", "").strip()
         elif texto_respuesta.startswith("```"):
@@ -51,6 +57,7 @@ async def parse_command(request: CommandRequest):
         return json.loads(texto_respuesta)
         
     except Exception as e:
+        # ✅ Print para ver el error exacto si algo falla
         print(f"🚨 Error en IA: {str(e)}")
-        # Si falla, devolvemos UNKNOWN para que el frontend use las reglas locales
+        # Devolvemos UNKNOWN para que el frontend use las reglas locales
         return {"intent": "UNKNOWN", "entities": {}}
