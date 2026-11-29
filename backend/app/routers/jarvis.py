@@ -1,12 +1,14 @@
 # backend/app/routers/jarvis.py
 import os
 import json
-from fastapi import APIRouter, HTTPException # ✅ Importante para lanzar el error
+import asyncio # ✅ NUEVO: Para controlar el tiempo de espera
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 import google.generativeai as genai
 
 genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
-model = genai.GenerativeModel('gemini-3.8-flash')
+# ✅ Usamos gemini-pro o gemini-1.0-pro que son los más estables
+model = genai.GenerativeModel('gemini-pro')
 
 router = APIRouter()
 
@@ -34,10 +36,15 @@ Intenciones válidas:
 async def parse_command(request: CommandRequest):
     try:
         prompt_completo = f"{PROMPT_SISTEMA}\n\nUsuario: {request.text}\nTu JSON:"
-        response = model.generate_content(prompt_completo)
+        
+        # ✅ Envolvemos la llamada en un timeout de 10 segundos
+        response = await asyncio.wait_for(
+            model.generate_content_async(prompt_completo),
+            timeout=10.0
+        )
+        
         texto_respuesta = response.text.strip()
         
-        # Limpieza por si Gemini añade markdown
         if texto_respuesta.startswith("```json"):
             texto_respuesta = texto_respuesta.replace("```json", "").replace("```", "").strip()
         elif texto_respuesta.startswith("```"):
@@ -45,7 +52,10 @@ async def parse_command(request: CommandRequest):
 
         return json.loads(texto_respuesta)
         
+    except asyncio.TimeoutError:
+        print("🚨 Error en IA: Timeout de 10 segundos")
+        # Si la IA tarda mucho, devolvemos UNKNOWN rápido para que el frontend use reglas locales
+        return {"intent": "UNKNOWN", "entities": {}}
     except Exception as e:
-        # ✅ ¡AQUÍ ESTÁ LA MAGIA! Si falla, Swagger mostrará el error real
         print(f"🚨 Error en IA: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error en Gemini: {str(e)}")
