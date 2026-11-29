@@ -1,7 +1,7 @@
 # backend/app/routers/jarvis.py
 import os
 import json
-import asyncio # ✅ NUEVO: Para el timeout
+import asyncio
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from google import genai
@@ -41,7 +41,7 @@ async def parse_command(request: CommandRequest):
                 model="gemini-3.8-flash",
                 contents=prompt_completo
             ),
-            timeout=8.0 # Si Google no responde en 8s, cancelamos
+            timeout=8.0
         )
         
         texto_respuesta = response.text.strip()
@@ -56,23 +56,19 @@ async def parse_command(request: CommandRequest):
         
     except asyncio.TimeoutError:
         print("🚨 Timeout: Gemini tardó más de 8 segundos (posible bloqueo de Railway).")
-        # Fallback de emergencia local
         return fallback_manual(request.text)
     except Exception as e:
         print(f"🚨 Error en IA: {str(e)}")
         return fallback_manual(request.text)
 
-# ✅ Función de respaldo mejorada
 def fallback_manual(texto):
     texto_lower = texto.lower()
     producto_limpio = texto
     
-    # Precios
     if "precio" in texto_lower or "cuesta" in texto_lower:
         producto_limpio = texto_lower.replace("cuanto cuesta", "").replace("cuánto cuesta", "").replace("precio de", "").replace("precio del", "").replace("el", "").replace("la", "").replace("los", "").replace("las", "").replace("?", "").strip()
         return {"intent": "PRECIO_PRODUCTO", "entities": {"producto": producto_limpio}}
-    
-    # Stock / Cantidad
+        
     elif "stock" in texto_lower or "cantidad" in texto_lower or "cuanto hay" in texto_lower:
         producto_limpio = texto_lower.replace("stock de", "").replace("stock del", "").replace("cantidad de", "").replace("cuanto hay de", "").replace("cuanto hay", "").replace("el", "").replace("la", "").replace("los", "").replace("las", "").replace("?", "").strip()
         return {"intent": "STOCK_PRODUCTO", "entities": {"producto": producto_limpio}}

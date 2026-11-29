@@ -23,24 +23,32 @@ export async function procesarComandoIA(text) {
   return parseCommandLocal(text);
 }
 
-// ✅ 1) Precio de producto (Búsqueda filtrada mejorada)
+// ✅ 1) Precio de producto (Búsqueda tolerante a errores)
 export async function actionPrecioProducto({ producto }) {
   try {
-    // Pedimos hasta 50 resultados para tener margen de filtrado
     const res = await itemService.getAll({ search: producto, limit: 50 });
-    const data = Array.isArray(res.data) ? res.data : (res.data?.data || []);
+    let data = Array.isArray(res.data) ? res.data : (res.data?.data || []);
     
+    // Si falla, intentamos con la primera palabra
+    if (data.length === 0) {
+      const primeraPalabra = producto.split(' ')[0];
+      const resFallback = await itemService.getAll({ search: primeraPalabra, limit: 50 });
+      data = Array.isArray(resFallback.data) ? resFallback.data : (resFallback.data?.data || []);
+    }
+
     if (data.length === 0) return { text: responses.precioProductoNoEncontrado({ producto }) };
 
-    // Filtramos: el nombre del producto debe incluir TODAS las palabras clave que dijiste
-    const palabras = producto.toLowerCase().split(' ').filter(p => p.length > 2); // ignorar "de", "la"
-    const mejoresMatches = data.filter(item => {
+    const palabras = producto.toLowerCase().split(' ').filter(p => p.length > 2);
+    const similar = (a, b) => a.includes(b) || b.includes(a) || a.substring(0, 4) === b.substring(0, 4);
+
+    const matches = data.filter(item => {
       const nombreLower = item.nombre.toLowerCase();
-      return palabras.every(palabra => nombreLower.includes(palabra));
+      return palabras.some(palabra => 
+        nombreLower.split(' ').some(palabraProducto => similar(palabraProducto, palabra))
+      );
     });
 
-    // Si hay matches exactos usamos ese, si no, el primero que trajo Supabase
-    const item = mejoresMatches.length > 0 ? mejoresMatches[0] : data[0];
+    const item = matches.length > 0 ? matches[0] : data[0];
     
     return {
       text: responses.precioProducto({ producto: item.nombre, precio: item.precio, moneda: 'S/' }),
@@ -52,39 +60,47 @@ export async function actionPrecioProducto({ producto }) {
   }
 }
 
-// ✅ 2) Stock de producto (Búsqueda filtrada mejorada)
+// ✅ 2) Stock de producto (Búsqueda tolerante a errores)
 export async function actionStockProducto({ producto }) {
   try {
     const res = await itemService.getAll({ search: producto, limit: 50 });
-    const data = Array.isArray(res.data) ? res.data : (res.data?.data || []);
+    let data = Array.isArray(res.data) ? res.data : (res.data?.data || []);
+
+    if (data.length === 0) {
+      const primeraPalabra = producto.split(' ')[0];
+      const resFallback = await itemService.getAll({ search: primeraPalabra, limit: 50 });
+      data = Array.isArray(resFallback.data) ? resFallback.data : (resFallback.data?.data || []);
+    }
 
     if (data.length === 0) {
       return { text: responses.stockProductoNoEncontrado({ producto }) };
     }
 
-    // Filtramos para que coincidan todas las palabras clave
     const palabras = producto.toLowerCase().split(' ').filter(p => p.length > 2);
-    const mejoresMatches = data.filter(item => {
+    const similar = (a, b) => a.includes(b) || b.includes(a) || a.substring(0, 4) === b.substring(0, 4);
+
+    const matches = data.filter(item => {
       const nombreLower = item.nombre.toLowerCase();
-      return palabras.every(palabra => nombreLower.includes(palabra));
+      return palabras.some(palabra => 
+        nombreLower.split(' ').some(palabraProducto => similar(palabraProducto, palabra))
+      );
     });
 
-    if (mejoresMatches.length === 1) {
-      const item = mejoresMatches[0];
+    if (matches.length === 1) {
+      const item = matches[0];
       return {
         text: responses.stockProducto({ producto: item.nombre, cantidad: item.stock, unidad: item.unidad_medida }),
         route: `/productos?search=${encodeURIComponent(item.nombre)}`,
       };
     }
 
-    if (mejoresMatches.length > 1) {
+    if (matches.length > 1) {
       return {
-        text: responses.stockProductoMultiples({ producto, count: mejoresMatches.length }),
+        text: responses.stockProductoMultiples({ producto, count: matches.length }),
         route: `/productos?search=${encodeURIComponent(producto)}`,
       };
     }
 
-    // Si el filtro estricto no encontró nada, devolvemos el primero de Supabase
     const item = data[0];
     return {
       text: responses.stockProducto({ producto: item.nombre, cantidad: item.stock, unidad: item.unidad_medida }),
