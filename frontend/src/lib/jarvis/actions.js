@@ -23,20 +23,24 @@ export async function procesarComandoIA(text) {
   return parseCommandLocal(text);
 }
 
-// ✅ 1) Precio de producto (NUEVO)
+// ✅ 1) Precio de producto (Búsqueda filtrada mejorada)
 export async function actionPrecioProducto({ producto }) {
   try {
-    // ✅ Buscamos con un limit mayor para poder filtrar
+    // Pedimos hasta 50 resultados para tener margen de filtrado
     const res = await itemService.getAll({ search: producto, limit: 50 });
     const data = Array.isArray(res.data) ? res.data : (res.data?.data || []);
     
     if (data.length === 0) return { text: responses.precioProductoNoEncontrado({ producto }) };
 
-    // ✅ Intentar encontrar una coincidencia exacta (ignorando mayúsculas)
-    const exactMatch = data.find(i => i.nombre.toLowerCase() === producto.toLowerCase());
-    
-    // Si hay match exacto, usamos ese. Si no, usamos el primero.
-    const item = exactMatch || data[0];
+    // Filtramos: el nombre del producto debe incluir TODAS las palabras clave que dijiste
+    const palabras = producto.toLowerCase().split(' ').filter(p => p.length > 2); // ignorar "de", "la"
+    const mejoresMatches = data.filter(item => {
+      const nombreLower = item.nombre.toLowerCase();
+      return palabras.every(palabra => nombreLower.includes(palabra));
+    });
+
+    // Si hay matches exactos usamos ese, si no, el primero que trajo Supabase
+    const item = mejoresMatches.length > 0 ? mejoresMatches[0] : data[0];
     
     return {
       text: responses.precioProducto({ producto: item.nombre, precio: item.precio, moneda: 'S/' }),
@@ -48,7 +52,52 @@ export async function actionPrecioProducto({ producto }) {
   }
 }
 
-// ✅ 2) Último movimiento (NUEVO)
+// ✅ 2) Stock de producto (Búsqueda filtrada mejorada)
+export async function actionStockProducto({ producto }) {
+  try {
+    const res = await itemService.getAll({ search: producto, limit: 50 });
+    const data = Array.isArray(res.data) ? res.data : (res.data?.data || []);
+
+    if (data.length === 0) {
+      return { text: responses.stockProductoNoEncontrado({ producto }) };
+    }
+
+    // Filtramos para que coincidan todas las palabras clave
+    const palabras = producto.toLowerCase().split(' ').filter(p => p.length > 2);
+    const mejoresMatches = data.filter(item => {
+      const nombreLower = item.nombre.toLowerCase();
+      return palabras.every(palabra => nombreLower.includes(palabra));
+    });
+
+    if (mejoresMatches.length === 1) {
+      const item = mejoresMatches[0];
+      return {
+        text: responses.stockProducto({ producto: item.nombre, cantidad: item.stock, unidad: item.unidad_medida }),
+        route: `/productos?search=${encodeURIComponent(item.nombre)}`,
+      };
+    }
+
+    if (mejoresMatches.length > 1) {
+      return {
+        text: responses.stockProductoMultiples({ producto, count: mejoresMatches.length }),
+        route: `/productos?search=${encodeURIComponent(producto)}`,
+      };
+    }
+
+    // Si el filtro estricto no encontró nada, devolvemos el primero de Supabase
+    const item = data[0];
+    return {
+      text: responses.stockProducto({ producto: item.nombre, cantidad: item.stock, unidad: item.unidad_medida }),
+      route: `/productos?search=${encodeURIComponent(item.nombre)}`,
+    };
+
+  } catch (e) {
+    console.error('actionStockProducto', e);
+    return { text: responses.error() };
+  }
+}
+
+// ✅ 3) Último movimiento
 export async function actionUltimoMovimiento() {
   try {
     const res = await movimientoService.getAll({ limit: 5 });
@@ -73,41 +122,9 @@ export async function actionUltimoMovimiento() {
   }
 }
 
-// ✅ 3) Quién soy (NUEVO)
+// ✅ 4) Quién soy
 export function actionQuienSoy({ email, rol }) {
   return { text: responses.quienSoy({ email: email || 'Usuario', rol: rol || 'No asignado' }) };
-}
-
-// ✅ 4) Stock de un producto específico
-export async function actionStockProducto({ producto }) {
-  try {
-    const res = await itemService.getAll({ search: producto, limit: 20 });
-    const data = Array.isArray(res.data) ? res.data : (res.data?.data || []);
-
-    if (data.length === 0) {
-      return { text: responses.stockProductoNoEncontrado({ producto }) };
-    }
-
-    if (data.length === 1) {
-      const item = data[0];
-      return {
-        text: responses.stockProducto({
-          producto: item.nombre,
-          cantidad: item.stock,
-          unidad: item.unidad_medida,
-        }),
-        route: `/productos?search=${encodeURIComponent(item.nombre)}`,
-      };
-    }
-
-    return {
-      text: responses.stockProductoMultiples({ producto, count: data.length }),
-      route: `/productos?search=${encodeURIComponent(producto)}`,
-    };
-  } catch (e) {
-    console.error('actionStockProducto', e);
-    return { text: responses.error() };
-  }
 }
 
 // ✅ 5) Total de productos
