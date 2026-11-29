@@ -4,29 +4,8 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import { FiMic, FiMicOff, FiX, FiPower, FiInfo, FiTrash2 } from 'react-icons/fi';
 import { speak, speakAsync, unlockSpeech, setupRecognition, setupPassiveRecognition, isIOS } from '../../lib/jarvis/speech';
-import { parseCommand } from '../../lib/jarvis/intents';
-import {
-  actionStockProducto,
-  actionTotalProductos,
-  actionMovimientosRango,
-  actionStockBajo,
-  actionMovimientosCategoria,
-  actionStockPorAlmacen,
-  actionTopProductos,
-  actionNav,
-  actionSaludo,
-  actionProactiveGreeting,
-  prepareMovSalida,
-  prepareMovEntrada,
-  executeMovimiento,
-  cancelMovimiento,
-} from '../../lib/jarvis/actions';
-import {
-  setPendingAction,
-  getPendingAction,
-  clearPendingAction,
-  hasPendingAction,
-} from '../../lib/jarvis/executor';
+import { getIntent, actionStockProducto, actionTotalProductos, actionMovimientosRango, actionStockBajo, actionMovimientosCategoria, actionStockPorAlmacen, actionTopProductos, actionPrecioProducto, actionUltimoMovimiento, actionQuienSoy, actionNav, actionSaludo, actionProactiveGreeting, prepareMovSalida, prepareMovEntrada, executeMovimiento, cancelMovimiento } from '../../lib/jarvis/actions';
+import { setPendingAction, getPendingAction, clearPendingAction, hasPendingAction } from '../../lib/jarvis/executor';
 import { loadHistory, saveHistory, clearHistory } from '../../lib/jarvis/history';
 import { useAuth } from '../../hooks/useAuth';
 import { responses } from '../../lib/jarvis/responses';
@@ -62,26 +41,22 @@ export default function Jarvis() {
     setMessages(prev => [...prev, { sender, text, id: Date.now() + Math.random() }]);
   }, []);
 
-  // ✅ Cargar historial al montar y detectar iOS
   useEffect(() => {
     const saved = loadHistory();
     if (saved.length > 0) setMessages(saved);
     setIsIOSDevice(isIOS());
   }, []);
 
-  // ✅ AUTO-OPEN: Si la URL trae ?jarvis=true, abrir el panel
   useEffect(() => {
     if (router.isReady && router.query.jarvis === 'true') {
       setIsOpen(true);
     }
   }, [router.isReady, router.query.jarvis]);
 
-  // ✅ Guardar historial cada vez que cambia
   useEffect(() => {
     if (messages.length > 0) saveHistory(messages);
   }, [messages]);
 
-  // ✅ Saludo proactivo al abrir (una sola vez por sesión)
   useEffect(() => {
     if (isOpen && !greetedRef.current && messages.length === 0) {
       greetedRef.current = true;
@@ -93,7 +68,6 @@ export default function Jarvis() {
     }
   }, [isOpen, messages.length, addMessage]);
 
-  // ============ RECONOCIMIENTO ACTIVO ============
   useEffect(() => {
     recognitionRef.current = setupRecognition({
       onStart: () => {
@@ -108,7 +82,7 @@ export default function Jarvis() {
 
         let parsed = null;
         for (const alt of alternatives) {
-          const p = parseCommand(alt);
+          const p = await getIntent(alt); // ✅ Usamos la IA o fallback
           if (p.intent !== 'UNKNOWN') {
             parsed = { ...p, originalText: alt };
             break;
@@ -140,7 +114,6 @@ export default function Jarvis() {
     });
   }, [addMessage, isIOSDevice]);
 
-  // ============ WAKE WORD ============
   useEffect(() => {
     wakeEnabledRef.current = wakeEnabled;
     if (isIOSDevice && wakeEnabled) {
@@ -172,15 +145,13 @@ export default function Jarvis() {
     }
   }, [wakeEnabled, isIOSDevice, addMessage]);
 
-  // ============ HANDLER CENTRAL ============
   const handleCommand = async (text, parsed = null) => {
     if (isProcessing) return;
     setIsProcessing(true);
-    
-    // ✅ Desbloquear audio al interactuar
     unlockSpeech();
 
-    const { intent, entities } = parsed || parseCommand(text);
+    // Si no viene parseado (ej. desde texto), lo pedimos
+    const { intent, entities } = parsed || await getIntent(text);
     let result = { text: '', route: '' };
 
     try {
@@ -206,53 +177,31 @@ export default function Jarvis() {
           break;
         }
         case 'CONFIRMAR': {
-          if (!hasPendingAction()) {
-            result = { text: responses.sinPendiente() };
-            break;
-          }
+          if (!hasPendingAction()) { result = { text: responses.sinPendiente() }; break; }
           const pa = getPendingAction();
           result = await executeMovimiento(pa, user?.email);
           clearPendingAction();
           break;
         }
         case 'CANCELAR': {
-          if (!hasPendingAction()) {
-            result = { text: responses.sinPendiente() };
-            break;
-          }
+          if (!hasPendingAction()) { result = { text: responses.sinPendiente() }; break; }
           clearPendingAction();
           result = cancelMovimiento();
           break;
         }
-        case 'STOCK_PRODUCTO':
-          result = await actionStockProducto(entities);
-          break;
-        case 'TOTAL_PRODUCTOS':
-          result = await actionTotalProductos();
-          break;
-        case 'MOVIMIENTOS_RANGO':
-          result = await actionMovimientosRango(entities);
-          break;
-        case 'STOCK_BAJO':
-          result = await actionStockBajo();
-          break;
-        case 'MOVIMIENTOS_CATEGORIA':
-          result = await actionMovimientosCategoria(entities);
-          break;
-        case 'STOCK_POR_ALMACEN':
-          result = await actionStockPorAlmacen(entities);
-          break;
-        case 'TOP_PRODUCTOS':
-          result = await actionTopProductos(entities);
-          break;
-        case 'NAV':
-          result = actionNav(entities);
-          break;
-        case 'SALUDO':
-          result = actionSaludo();
-          break;
-        default:
-          result = { text: responses.unknown() };
+        case 'STOCK_PRODUCTO': result = await actionStockProducto(entities); break;
+        case 'PRECIO_PRODUCTO': result = await actionPrecioProducto(entities); break; // ✅ Nuevo
+        case 'ULTIMO_MOVIMIENTO': result = await actionUltimoMovimiento(); break; // ✅ Nuevo
+        case 'QUIEN_SOY': result = actionQuienSoy({ email: user?.email, rol: isAdmin() ? 'Administrador' : 'Usuario' }); break; // ✅ Nuevo
+        case 'TOTAL_PRODUCTOS': result = await actionTotalProductos(); break;
+        case 'MOVIMIENTOS_RANGO': result = await actionMovimientosRango(entities); break;
+        case 'STOCK_BAJO': result = await actionStockBajo(); break;
+        case 'MOVIMIENTOS_CATEGORIA': result = await actionMovimientosCategoria(entities); break;
+        case 'STOCK_POR_ALMACEN': result = await actionStockPorAlmacen(entities); break;
+        case 'TOP_PRODUCTOS': result = await actionTopProductos(entities); break;
+        case 'NAV': result = actionNav(entities); break;
+        case 'SALUDO': result = actionSaludo(); break;
+        default: result = { text: responses.unknown() };
       }
     } catch (e) {
       console.error(e);
@@ -270,7 +219,7 @@ export default function Jarvis() {
   };
 
   const startListening = () => {
-    unlockSpeech(); // Desbloquear en el primer toque
+    unlockSpeech();
     if (recognitionRef.current && !isListening) {
       setTranscript('');
       try { recognitionRef.current.start(); } catch (e) { console.error(e); }
@@ -285,7 +234,7 @@ export default function Jarvis() {
 
   const handleTextSubmit = (e) => {
     e.preventDefault();
-    unlockSpeech(); // Desbloquear al enviar texto
+    unlockSpeech();
     const input = e.target.elements.cmd;
     const val = input.value.trim();
     if (!val) return;

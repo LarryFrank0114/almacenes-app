@@ -1,18 +1,34 @@
 // frontend/src/lib/jarvis/speech.js
-// Utilidades de voz para JARVIS
 
-// ✅ NUEVO: Desbloquear el motor de voz en móviles (iOS)
+// ✅ NUEVO: Buscar voz masculina (Jorge, Diego, Carlos)
+function getBestMaleVoice(voices) {
+  // 1. Buscar las voces de hombre que descargaste
+  let maleVoice = voices.find(v => 
+    v.lang.startsWith('es') && 
+    (v.name.includes('Jorge') || v.name.includes('Diego') || v.name.includes('Carlos'))
+  );
+  
+  // 2. Si no encuentra, buscar cualquier voz en español
+  if (!maleVoice) maleVoice = voices.find(v => v.lang.startsWith('es'));
+  
+  // 3. Fallback: inglés británico (como el JARVIS original)
+  if (!maleVoice) maleVoice = voices.find(v => v.lang === 'en-GB');
+  
+  // 4. Último recurso
+  if (!maleVoice) maleVoice = voices[0];
+  
+  return maleVoice;
+}
+
 export function unlockSpeech() {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   try {
-    // Susurro inaudible para desbloquear el motor de audio
     const u = new SpeechSynthesisUtterance(' ');
     u.volume = 0;
     window.speechSynthesis.speak(u);
   } catch (e) {}
 }
 
-// ✅ NUEVO: Esperar a que las voces estén cargadas (iOS tarda)
 function getVoicesAsync() {
   return new Promise((resolve) => {
     let voices = window.speechSynthesis.getVoices();
@@ -20,7 +36,6 @@ function getVoicesAsync() {
       resolve(voices);
       return;
     }
-    // Si no hay voces, esperar al evento
     let resolved = false;
     const timer = setTimeout(() => {
       if (!resolved) {
@@ -41,25 +56,16 @@ function getVoicesAsync() {
 
 export async function speak(text) {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-  
   try { window.speechSynthesis.cancel(); } catch (e) {}
   
   const voices = await getVoicesAsync();
   const utterance = new SpeechSynthesisUtterance(text);
-  
-  // Buscar la mejor voz en español disponible
-  let selectedVoice = voices.find(v => v.lang === 'es-ES' && v.name.includes('Google'));
-  if (!selectedVoice) selectedVoice = voices.find(v => v.lang === 'es-ES');
-  if (!selectedVoice) selectedVoice = voices.find(v => v.lang.includes('es'));
-  if (!selectedVoice) selectedVoice = voices.find(v => v.lang === 'en-GB');
-  if (!selectedVoice) selectedVoice = voices[0];
+  const selectedVoice = getBestMaleVoice(voices);
   
   if (selectedVoice) utterance.voice = selectedVoice;
-  
-  // ✅ Ajustes para iOS: rate y pitch ligeramente más altos suenan mejor
   utterance.rate = 1.0;
-  utterance.pitch = 0.9;
-  utterance.volume = 1.0; // Asegurar volumen
+  utterance.pitch = 0.85; // Un poco más grave para sonar como JARVIS
+  utterance.volume = 1.0;
   
   window.speechSynthesis.speak(utterance);
 }
@@ -74,16 +80,11 @@ export function speakAsync(text) {
     
     const voices = await getVoicesAsync();
     const utterance = new SpeechSynthesisUtterance(text);
-    
-    let selectedVoice = voices.find(v => v.lang === 'es-ES' && v.name.includes('Google'));
-    if (!selectedVoice) selectedVoice = voices.find(v => v.lang === 'es-ES');
-    if (!selectedVoice) selectedVoice = voices.find(v => v.lang.includes('es'));
-    if (!selectedVoice) selectedVoice = voices.find(v => v.lang === 'en-GB');
-    if (!selectedVoice) selectedVoice = voices[0];
+    const selectedVoice = getBestMaleVoice(voices);
     
     if (selectedVoice) utterance.voice = selectedVoice;
     utterance.rate = 1.0;
-    utterance.pitch = 0.9;
+    utterance.pitch = 0.85;
     
     utterance.onend = () => resolve();
     utterance.onerror = () => resolve();
@@ -109,10 +110,7 @@ function buildRecognition() {
 
 export function setupRecognition({ onStart, onResult, onError, onEnd }) {
   const recognition = buildRecognition();
-  if (!recognition) {
-    console.warn('El navegador no soporta reconocimiento de voz.');
-    return null;
-  }
+  if (!recognition) return null;
   recognition.onstart = onStart;
   recognition.onresult = onResult;
   recognition.onerror = onError;
@@ -126,7 +124,6 @@ export function setupPassiveRecognition({ onWake, onError, onStatusChange }) {
 
   recognition.continuous = true;
   recognition.interimResults = true;
-
   let stopped = false;
   let restartTimer = null;
 
