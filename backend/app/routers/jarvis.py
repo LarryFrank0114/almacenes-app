@@ -1,14 +1,12 @@
 # backend/app/routers/jarvis.py
 import os
 import json
-import asyncio # ✅ NUEVO: Para controlar el tiempo de espera
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-import google.generativeai as genai
+from google import genai # ✅ Nueva librería
 
-genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
-# ✅ Usamos gemini-pro o gemini-1.0-pro que son los más estables
-model = genai.GenerativeModel('gemini-pro')
+# El cliente se inicializa con la API Key
+client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
 router = APIRouter()
 
@@ -37,10 +35,10 @@ async def parse_command(request: CommandRequest):
     try:
         prompt_completo = f"{PROMPT_SISTEMA}\n\nUsuario: {request.text}\nTu JSON:"
         
-        # ✅ Envolvemos la llamada en un timeout de 10 segundos
-        response = await asyncio.wait_for(
-            model.generate_content_async(prompt_completo),
-            timeout=10.0
+        # ✅ Usamos el modelo recomendado y la nueva sintaxis
+        response = client.models.generate_content(
+            model="gemini-3.8-flash",
+            contents=prompt_completo
         )
         
         texto_respuesta = response.text.strip()
@@ -52,10 +50,7 @@ async def parse_command(request: CommandRequest):
 
         return json.loads(texto_respuesta)
         
-    except asyncio.TimeoutError:
-        print("🚨 Error en IA: Timeout de 10 segundos")
-        # Si la IA tarda mucho, devolvemos UNKNOWN rápido para que el frontend use reglas locales
-        return {"intent": "UNKNOWN", "entities": {}}
     except Exception as e:
         print(f"🚨 Error en IA: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error en Gemini: {str(e)}")
+        # Si falla, devolvemos UNKNOWN para que el frontend use las reglas locales
+        return {"intent": "UNKNOWN", "entities": {}}
