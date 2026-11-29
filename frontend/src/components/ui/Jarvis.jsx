@@ -4,9 +4,9 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import { FiMic, FiMicOff, FiX, FiPower, FiInfo, FiTrash2 } from 'react-icons/fi';
 import { speak, speakAsync, unlockSpeech, setupRecognition, setupPassiveRecognition, isIOS } from '../../lib/jarvis/speech';
-// ✅ Asegúrate de importar getIntent aquí
+// ✅ Importamos procesarComandoIA (el nombre nuevo)
 import { 
-  processarComandoIA, 
+  procesarComandoIA, 
   actionStockProducto, 
   actionTotalProductos, 
   actionMovimientosRango, 
@@ -102,7 +102,8 @@ export default function Jarvis() {
 
         let parsed = null;
         for (const alt of alternatives) {
-          const p = await procesarComandoIA(alt); // ✅ Consulta IA o Fallback
+          // ✅ Usamos el nombre nuevo aquí también
+          const p = await procesarComandoIA(alt); 
           if (p.intent !== 'UNKNOWN') {
             parsed = { ...p, originalText: alt };
             break;
@@ -170,7 +171,7 @@ export default function Jarvis() {
     setIsProcessing(true);
     unlockSpeech();
 
-    // ✅ Si no viene parseado, llamamos a la IA (o reglas locales)
+    // ✅ Usamos el nombre nuevo en la llamada de texto
     const { intent, entities } = parsed || await procesarComandoIA(text);
     let result = { text: '', route: '' };
 
