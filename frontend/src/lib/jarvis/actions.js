@@ -26,10 +26,18 @@ export async function procesarComandoIA(text) {
 // ✅ 1) Precio de producto (NUEVO)
 export async function actionPrecioProducto({ producto }) {
   try {
-    const res = await itemService.getAll({ search: producto, limit: 20 });
+    // ✅ Buscamos con un limit mayor para poder filtrar
+    const res = await itemService.getAll({ search: producto, limit: 50 });
     const data = Array.isArray(res.data) ? res.data : (res.data?.data || []);
+    
     if (data.length === 0) return { text: responses.precioProductoNoEncontrado({ producto }) };
-    const item = data[0];
+
+    // ✅ Intentar encontrar una coincidencia exacta (ignorando mayúsculas)
+    const exactMatch = data.find(i => i.nombre.toLowerCase() === producto.toLowerCase());
+    
+    // Si hay match exacto, usamos ese. Si no, usamos el primero.
+    const item = exactMatch || data[0];
+    
     return {
       text: responses.precioProducto({ producto: item.nombre, precio: item.precio, moneda: 'S/' }),
       route: `/productos?search=${encodeURIComponent(item.nombre)}`,

@@ -84,10 +84,14 @@ export function parseCommand(rawText) {
   }
 
   // Stock de un producto
-  const stockMatch = text.match(/stock\s+(?:de|del|para)\s+(.+?)(?:\?|$)/);
-  if (stockMatch) {
-    return { intent: 'STOCK_PRODUCTO', entities: { producto: stockMatch[1].trim() } };
-  }
+  // ✅ Ahora acepta "stock de", "cantidad de", "cuanto hay de"
+const stockMatch = text.match(/(?:stock|cantidad|cuanto hay)\s+(?:de|del|para)\s+(.+?)(?:\?|$)/);
+if (stockMatch) {
+  return {
+    intent: 'STOCK_PRODUCTO',
+    entities: { producto: stockMatch[1].trim() },
+  };
+}
 
   // Navegación
   if (text.includes('producto') || text.includes('inventario')) return { intent: 'NAV', entities: { route: '/productos', response: 'Abriendo el módulo de productos, señor.' } };

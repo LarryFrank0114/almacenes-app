@@ -67,14 +67,14 @@ def fallback_manual(texto):
     texto_lower = texto.lower()
     producto_limpio = texto
     
-    # Limpiar frases comunes para quedarnos solo con el producto
+    # Precios
     if "precio" in texto_lower or "cuesta" in texto_lower:
-        # Quitar "cuanto cuesta", "precio de", "el", "la", "del", signos, etc.
         producto_limpio = texto_lower.replace("cuanto cuesta", "").replace("cuánto cuesta", "").replace("precio de", "").replace("precio del", "").replace("el", "").replace("la", "").replace("los", "").replace("las", "").replace("?", "").strip()
         return {"intent": "PRECIO_PRODUCTO", "entities": {"producto": producto_limpio}}
-        
-    elif "stock" in texto_lower or "cuanto hay" in texto_lower:
-        producto_limpio = texto_lower.replace("stock de", "").replace("stock del", "").replace("cuanto hay de", "").replace("cuanto hay", "").replace("el", "").replace("la", "").replace("los", "").replace("las", "").replace("?", "").strip()
+    
+    # Stock / Cantidad
+    elif "stock" in texto_lower or "cantidad" in texto_lower or "cuanto hay" in texto_lower:
+        producto_limpio = texto_lower.replace("stock de", "").replace("stock del", "").replace("cantidad de", "").replace("cuanto hay de", "").replace("cuanto hay", "").replace("el", "").replace("la", "").replace("los", "").replace("las", "").replace("?", "").strip()
         return {"intent": "STOCK_PRODUCTO", "entities": {"producto": producto_limpio}}
         
     return {"intent": "UNKNOWN", "entities": {}}
