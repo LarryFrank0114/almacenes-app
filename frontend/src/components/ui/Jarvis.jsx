@@ -4,7 +4,27 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import { FiMic, FiMicOff, FiX, FiPower, FiInfo, FiTrash2 } from 'react-icons/fi';
 import { speak, speakAsync, unlockSpeech, setupRecognition, setupPassiveRecognition, isIOS } from '../../lib/jarvis/speech';
-import { getIntent, actionStockProducto, actionTotalProductos, actionMovimientosRango, actionStockBajo, actionMovimientosCategoria, actionStockPorAlmacen, actionTopProductos, actionPrecioProducto, actionUltimoMovimiento, actionQuienSoy, actionNav, actionSaludo, actionProactiveGreeting, prepareMovSalida, prepareMovEntrada, executeMovimiento, cancelMovimiento } from '../../lib/jarvis/actions';
+// ✅ Asegúrate de importar getIntent aquí
+import { 
+  getIntent, 
+  actionStockProducto, 
+  actionTotalProductos, 
+  actionMovimientosRango, 
+  actionStockBajo, 
+  actionMovimientosCategoria, 
+  actionStockPorAlmacen, 
+  actionTopProductos, 
+  actionPrecioProducto,
+  actionUltimoMovimiento,
+  actionQuienSoy,
+  actionNav, 
+  actionSaludo, 
+  actionProactiveGreeting, 
+  prepareMovSalida, 
+  prepareMovEntrada, 
+  executeMovimiento, 
+  cancelMovimiento 
+} from '../../lib/jarvis/actions';
 import { setPendingAction, getPendingAction, clearPendingAction, hasPendingAction } from '../../lib/jarvis/executor';
 import { loadHistory, saveHistory, clearHistory } from '../../lib/jarvis/history';
 import { useAuth } from '../../hooks/useAuth';
@@ -82,7 +102,7 @@ export default function Jarvis() {
 
         let parsed = null;
         for (const alt of alternatives) {
-          const p = await getIntent(alt); // ✅ Usamos la IA o fallback
+          const p = await getIntent(alt); // ✅ Consulta IA o Fallback
           if (p.intent !== 'UNKNOWN') {
             parsed = { ...p, originalText: alt };
             break;
@@ -150,7 +170,7 @@ export default function Jarvis() {
     setIsProcessing(true);
     unlockSpeech();
 
-    // Si no viene parseado (ej. desde texto), lo pedimos
+    // ✅ Si no viene parseado, llamamos a la IA (o reglas locales)
     const { intent, entities } = parsed || await getIntent(text);
     let result = { text: '', route: '' };
 
@@ -190,9 +210,9 @@ export default function Jarvis() {
           break;
         }
         case 'STOCK_PRODUCTO': result = await actionStockProducto(entities); break;
-        case 'PRECIO_PRODUCTO': result = await actionPrecioProducto(entities); break; // ✅ Nuevo
-        case 'ULTIMO_MOVIMIENTO': result = await actionUltimoMovimiento(); break; // ✅ Nuevo
-        case 'QUIEN_SOY': result = actionQuienSoy({ email: user?.email, rol: isAdmin() ? 'Administrador' : 'Usuario' }); break; // ✅ Nuevo
+        case 'PRECIO_PRODUCTO': result = await actionPrecioProducto(entities); break;
+        case 'ULTIMO_MOVIMIENTO': result = await actionUltimoMovimiento(); break;
+        case 'QUIEN_SOY': result = actionQuienSoy({ email: user?.email, rol: isAdmin() ? 'Administrador' : 'Usuario' }); break;
         case 'TOTAL_PRODUCTOS': result = await actionTotalProductos(); break;
         case 'MOVIMIENTOS_RANGO': result = await actionMovimientosRango(entities); break;
         case 'STOCK_BAJO': result = await actionStockBajo(); break;
