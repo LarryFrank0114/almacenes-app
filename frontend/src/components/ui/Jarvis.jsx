@@ -2,17 +2,20 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
-import { FiMic, FiMicOff, FiX, FiPower, FiInfo } from 'react-icons/fi';
+import { FiMic, FiMicOff, FiX, FiPower, FiInfo, FiTrash2 } from 'react-icons/fi';
 import { speak, speakAsync, setupRecognition, setupPassiveRecognition, isIOS } from '../../lib/jarvis/speech';
 import { parseCommand } from '../../lib/jarvis/intents';
 import {
   actionStockProducto,
   actionTotalProductos,
-  actionMovimientosHoy,
+  actionMovimientosRango,
   actionStockBajo,
   actionMovimientosCategoria,
+  actionStockPorAlmacen,
+  actionTopProductos,
   actionNav,
   actionSaludo,
+  actionProactiveGreeting,
   prepareMovSalida,
   prepareMovEntrada,
   executeMovimiento,
@@ -24,8 +27,17 @@ import {
   clearPendingAction,
   hasPendingAction,
 } from '../../lib/jarvis/executor';
+import { loadHistory, saveHistory, clearHistory } from '../../lib/jarvis/history';
 import { useAuth } from '../../hooks/useAuth';
 import { responses } from '../../lib/jarvis/responses';
+
+const QUICK_CHIPS = [
+  { label: '🔍 Stock bajo', cmd: 'léeme los productos con stock bajo' },
+  { label: '📊 Movs. hoy', cmd: 'qué movimientos hubo hoy' },
+  { label: '📅 Movs. semana', cmd: 'qué movimientos hubo esta semana' },
+  { label: '🏆 Top 5 stock', cmd: 'léeme los 5 productos con más stock' },
+  { label: '📦 Total', cmd: 'cuántos productos hay en total' },
+];
 
 export default function Jarvis() {
   const router = useRouter();
@@ -37,7 +49,6 @@ export default function Jarvis() {
   const [messages, setMessages] = useState([]);
   const [isProcessing, setIsProcessing] = useState(false);
 
-  // ✅ Wake word + detección iOS
   const [wakeEnabled, setWakeEnabled] = useState(false);
   const [wakeStatus, setWakeStatus] = useState('stopped');
   const [isIOSDevice, setIsIOSDevice] = useState(false);
@@ -45,17 +56,37 @@ export default function Jarvis() {
   const recognitionRef = useRef(null);
   const passiveRef = useRef(null);
   const wakeEnabledRef = useRef(false);
+  const greetedRef = useRef(false);
 
   const addMessage = useCallback((sender, text) => {
     setMessages(prev => [...prev, { sender, text, id: Date.now() + Math.random() }]);
   }, []);
 
-  // ✅ Detectar iOS al montar
+  // ✅ Cargar historial al montar
   useEffect(() => {
+    const saved = loadHistory();
+    if (saved.length > 0) setMessages(saved);
     setIsIOSDevice(isIOS());
   }, []);
 
-  // ============ RECONOCIMIENTO ACTIVO (botón micrófono) ============
+  // ✅ Guardar historial cada vez que cambia
+  useEffect(() => {
+    if (messages.length > 0) saveHistory(messages);
+  }, [messages]);
+
+  // ✅ Saludo proactivo al abrir (una sola vez por sesión)
+  useEffect(() => {
+    if (isOpen && !greetedRef.current && messages.length === 0) {
+      greetedRef.current = true;
+      (async () => {
+        const res = await actionProactiveGreeting();
+        addMessage('Jarvis', res.text);
+        speak(res.text);
+      })();
+    }
+  }, [isOpen, messages.length, addMessage]);
+
+  // ============ RECONOCIMIENTO ACTIVO ============
   useEffect(() => {
     recognitionRef.current = setupRecognition({
       onStart: () => {
@@ -83,7 +114,6 @@ export default function Jarvis() {
       onError: (event) => {
         console.error('Error de reconocimiento:', event.error);
         setIsListening(false);
-        // ✅ En iOS, 'aborted' ocurre si hay conflicto con TTS o pasivo. Silenciarlo.
         if (event.error === 'aborted') {
           addMessage('Sistema', 'Micrófono interrumpido, intente de nuevo.');
         } else if (event.error === 'no-speech') {
@@ -94,7 +124,6 @@ export default function Jarvis() {
       },
       onEnd: () => {
         setIsListening(false);
-        // Reanudar pasivo solo si NO es iOS (en iOS está deshabilitado)
         if (!isIOSDevice && wakeEnabledRef.current && passiveRef.current) {
           setTimeout(() => {
             try { passiveRef.current.start(); } catch (e) {}
@@ -104,24 +133,19 @@ export default function Jarvis() {
     });
   }, [addMessage, isIOSDevice]);
 
-  // ============ WAKE WORD (solo no-iOS) ============
+  // ============ WAKE WORD ============
   useEffect(() => {
     wakeEnabledRef.current = wakeEnabled;
-
-    // ✅ Si es iOS, forzar apagado
     if (isIOSDevice && wakeEnabled) {
       setWakeEnabled(false);
       return;
     }
-
     if (wakeEnabled) {
       if (!passiveRef.current) {
         passiveRef.current = setupPassiveRecognition({
           onWake: async () => {
             addMessage('Sistema', 'Wake word detectada. Escuchando comando...');
-            // ✅ Esperar a que termine de hablar antes de abrir micrófono
             await speakAsync('Le escucho, señor.');
-            // ✅ Espera extra para liberar el micrófono
             setTimeout(() => {
               if (recognitionRef.current) {
                 try { recognitionRef.current.start(); } catch (e) {}
@@ -156,9 +180,7 @@ export default function Jarvis() {
             break;
           }
           const prep = await prepareMovSalida(entities);
-          if (prep.type === 'pending') {
-            setPendingAction(prep.pendingAction);
-          }
+          if (prep.type === 'pending') setPendingAction(prep.pendingAction);
           result = { text: prep.text };
           break;
         }
@@ -168,9 +190,7 @@ export default function Jarvis() {
             break;
           }
           const prep = await prepareMovEntrada(entities);
-          if (prep.type === 'pending') {
-            setPendingAction(prep.pendingAction);
-          }
+          if (prep.type === 'pending') setPendingAction(prep.pendingAction);
           result = { text: prep.text };
           break;
         }
@@ -199,14 +219,20 @@ export default function Jarvis() {
         case 'TOTAL_PRODUCTOS':
           result = await actionTotalProductos();
           break;
-        case 'MOVIMIENTOS_HOY':
-          result = await actionMovimientosHoy();
+        case 'MOVIMIENTOS_RANGO':
+          result = await actionMovimientosRango(entities);
           break;
         case 'STOCK_BAJO':
           result = await actionStockBajo();
           break;
         case 'MOVIMIENTOS_CATEGORIA':
           result = await actionMovimientosCategoria(entities);
+          break;
+        case 'STOCK_POR_ALMACEN':
+          result = await actionStockPorAlmacen(entities);
+          break;
+        case 'TOP_PRODUCTOS':
+          result = await actionTopProductos(entities);
           break;
         case 'NAV':
           result = actionNav(entities);
@@ -271,7 +297,12 @@ export default function Jarvis() {
     }
   };
 
-  // ============ UI ============
+  const handleClearHistory = () => {
+    clearHistory();
+    setMessages([]);
+    greetedRef.current = false;
+  };
+
   return (
     <>
       <button
@@ -283,7 +314,7 @@ export default function Jarvis() {
       </button>
 
       {isOpen && (
-        <div className="fixed bottom-24 right-6 z-50 w-80 md:w-96 glass rounded-2xl border border-neon-blue/30 shadow-2xl overflow-hidden flex flex-col max-h-[520px]">
+        <div className="fixed bottom-24 right-6 z-50 w-80 md:w-96 glass rounded-2xl border border-neon-blue/30 shadow-2xl overflow-hidden flex flex-col max-h-[560px]">
           {/* Header */}
           <div className="flex justify-between items-center p-4 border-b border-white/10 bg-black/40">
             <h3 className="text-white font-semibold flex items-center gap-2">
@@ -295,9 +326,18 @@ export default function Jarvis() {
                 </span>
               )}
             </h3>
-            <button onClick={() => setIsOpen(false)} className="text-gray-400 hover:text-white">
-              <FiX className="w-5 h-5" />
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleClearHistory}
+                className="text-gray-500 hover:text-red-400 transition-colors"
+                title="Limpiar historial"
+              >
+                <FiTrash2 className="w-4 h-4" />
+              </button>
+              <button onClick={() => setIsOpen(false)} className="text-gray-400 hover:text-white">
+                <FiX className="w-5 h-5" />
+              </button>
+            </div>
           </div>
 
           {/* Mensajes */}
@@ -320,6 +360,23 @@ export default function Jarvis() {
                   {msg.text}
                 </div>
               </div>
+            ))}
+          </div>
+
+          {/* ✅ Chips de comandos rápidos */}
+          <div className="px-4 pb-2 flex flex-wrap gap-1.5">
+            {QUICK_CHIPS.map(chip => (
+              <button
+                key={chip.label}
+                onClick={() => {
+                  addMessage('Tú', chip.cmd);
+                  handleCommand(chip.cmd);
+                }}
+                disabled={isProcessing}
+                className="text-xs px-2.5 py-1 rounded-full bg-neon-blue/10 text-neon-blue border border-neon-blue/30 hover:bg-neon-blue/20 transition-colors disabled:opacity-50"
+              >
+                {chip.label}
+              </button>
             ))}
           </div>
 
@@ -356,7 +413,6 @@ export default function Jarvis() {
               {isListening ? <FiMicOff className="w-8 h-8" /> : <FiMic className="w-8 h-8" />}
             </button>
 
-            {/* ✅ Toggle Wake Word: OCULTO en iOS */}
             {!isIOSDevice ? (
               <button
                 onClick={toggleWake}
@@ -370,7 +426,7 @@ export default function Jarvis() {
                 <FiPower className="w-6 h-6" />
               </button>
             ) : (
-              <div 
+              <div
                 className="p-3 rounded-full bg-white/5 text-gray-500 cursor-help"
                 title="La escucha pasiva no está disponible en iOS. Use el botón del micrófono."
               >

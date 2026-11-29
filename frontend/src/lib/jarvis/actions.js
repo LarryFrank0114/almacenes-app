@@ -1,8 +1,9 @@
 // frontend/src/lib/jarvis/actions.js
 // Handlers que consultan la API y devuelven { text, route? }
 
-import { itemService, movimientoService } from '../../services/api';
+import { itemService, movimientoService, warehouseService } from '../../services/api';
 import { responses } from './responses';
+import { getDateRange, labelRango } from './helpers';
 
 const hoy = () => new Date().toISOString().split('T')[0];
 
@@ -50,23 +51,27 @@ export async function actionTotalProductos() {
   }
 }
 
-// ✅ 3) Movimientos de hoy
-export async function actionMovimientosHoy() {
+// ✅ 3) Movimientos por rango (hoy, ayer, semana, mes)
+export async function actionMovimientosRango({ rango }) {
   try {
-    const fecha = hoy();
+    const { desde, hasta } = getDateRange(rango);
     const res = await movimientoService.getAll({
-      fecha_desde: fecha,
-      fecha_hasta: fecha,
+      fecha_desde: desde,
+      fecha_hasta: hasta,
       limit: 50,
     });
     const movimientos = res.data?.data || [];
     const total = res.data?.total || movimientos.length;
     return {
-      text: responses.movimientosHoy({ total, ultimos: movimientos.slice(0, 3) }),
+      text: responses.movimientosRango({
+        total,
+        ultimos: movimientos.slice(0, 3),
+        rangoLabel: labelRango(rango),
+      }),
       route: '/movimientos',
     };
   } catch (e) {
-    console.error('actionMovimientosHoy', e);
+    console.error('actionMovimientosRango', e);
     return { text: responses.error() };
   }
 }
@@ -87,13 +92,13 @@ export async function actionStockBajo() {
   }
 }
 
-// ⭐ 5) Movimientos por categoría (hoy por defecto)
-export async function actionMovimientosCategoria({ categoria }) {
+// ⭐ 5) Movimientos por categoría (con rango)
+export async function actionMovimientosCategoria({ categoria, rango = 'hoy' }) {
   try {
-    const fecha = hoy();
+    const { desde, hasta } = getDateRange(rango);
     const res = await movimientoService.getAll({
-      fecha_desde: fecha,
-      fecha_hasta: fecha,
+      fecha_desde: desde,
+      fecha_hasta: hasta,
       limit: 200,
     });
     const movimientos = res.data?.data || [];
@@ -116,6 +121,7 @@ export async function actionMovimientosCategoria({ categoria }) {
         categoria,
         total: filtrados.length,
         movimientos: filtrados,
+        rangoLabel: labelRango(rango),
       }),
       route: '/movimientos',
     };
@@ -125,21 +131,72 @@ export async function actionMovimientosCategoria({ categoria }) {
   }
 }
 
-// ✅ 6) Navegación simple
+// ⭐ 6) Stock por almacén
+export async function actionStockPorAlmacen({ almacen }) {
+  try {
+    const almRes = await warehouseService.getAll();
+    const almacenes = Array.isArray(almRes.data) ? almRes.data : (almRes.data?.data || []);
+    const almNorm = almacen.toLowerCase();
+    const matches = almacenes.filter(a => (a.nombre || '').toLowerCase().includes(almNorm));
+
+    if (matches.length === 0) {
+      return { text: responses.stockPorAlmacenNoEncontrado({ almacen }) };
+    }
+    if (matches.length > 1) {
+      return { text: responses.stockPorAlmacenMultiples({ almacen, count: matches.length }) };
+    }
+
+    const target = matches[0];
+    const itemsRes = await itemService.getAll({ almacen_id: target.id, limit: 5000 });
+    const items = Array.isArray(itemsRes.data) ? itemsRes.data : (itemsRes.data?.data || []);
+    const totalStock = items.reduce((acc, i) => acc + Number(i.stock || 0), 0);
+
+    return {
+      text: responses.stockPorAlmacen({
+        almacen: target.nombre,
+        totalProductos: items.length,
+        totalStock,
+      }),
+      route: '/productos',
+    };
+  } catch (e) {
+    console.error('actionStockPorAlmacen', e);
+    return { text: responses.error() };
+  }
+}
+
+// ⭐ 7) Top productos (por stock o precio)
+export async function actionTopProductos({ cantidad = 5, criterio = 'stock' }) {
+  try {
+    const res = await itemService.getAll({ limit: 5000 });
+    const all = Array.isArray(res.data) ? res.data : (res.data?.data || []);
+    const sorted = [...all].sort((a, b) => {
+      const aVal = criterio === 'stock' ? Number(a.stock || 0) : Number(a.precio || 0);
+      const bVal = criterio === 'stock' ? Number(b.stock || 0) : Number(b.precio || 0);
+      return bVal - aVal;
+    }).slice(0, cantidad);
+
+    return {
+      text: responses.topProductos({ criterio, items: sorted }),
+      route: '/productos',
+    };
+  } catch (e) {
+    console.error('actionTopProductos', e);
+    return { text: responses.error() };
+  }
+}
+
+// ✅ 8) Navegación simple
 export function actionNav({ route, response }) {
   return { text: response, route };
 }
 
-// ✅ 7) Saludo
+// ✅ 9) Saludo
 export function actionSaludo() {
   return { text: responses.saludo() };
 }
 
-// ============================================
-// EJECUTOR: PREPARAR / EJECUTAR / CANCELAR
-// ============================================
-
-// ✅ Prepara una salida (verifica producto y stock)
+// ============ EJECUTOR ============
 export async function prepareMovSalida({ producto, cantidad, destino }) {
   try {
     const res = await itemService.getAll({ search: producto, limit: 20 });
@@ -192,7 +249,6 @@ export async function prepareMovSalida({ producto, cantidad, destino }) {
   }
 }
 
-// ✅ Prepara una entrada (verifica producto)
 export async function prepareMovEntrada({ producto, cantidad, proveedor }) {
   try {
     const res = await itemService.getAll({ search: producto, limit: 20 });
@@ -233,7 +289,6 @@ export async function prepareMovEntrada({ producto, cantidad, proveedor }) {
   }
 }
 
-// ✅ Ejecuta el movimiento pendiente
 export async function executeMovimiento(pendingAction, usuarioEmail) {
   try {
     const payload = {
@@ -257,7 +312,29 @@ export async function executeMovimiento(pendingAction, usuarioEmail) {
   }
 }
 
-// ✅ Cancela
 export function cancelMovimiento() {
   return { text: responses.movCancelado() };
+}
+
+// ⭐ NUEVO: consulta proactiva al abrir (stock bajo + movimientos hoy)
+export async function actionProactiveGreeting() {
+  try {
+    const [stockRes, movRes] = await Promise.all([
+      itemService.getAll({ limit: 5000 }),
+      movimientoService.getAll({ fecha_desde: hoy(), fecha_hasta: hoy(), limit: 1 }),
+    ]);
+    const allItems = Array.isArray(stockRes.data) ? stockRes.data : (stockRes.data?.data || []);
+    const stockBajoCount = allItems.filter(
+      i => Number(i.stock) <= Number(i.stock_minimo || 5)
+    ).length;
+    const movimientosHoy = movRes.data?.total || 0;
+
+    return {
+      text: responses.proactiveGreeting({ stockBajoCount, movimientosHoy }),
+      meta: { stockBajoCount, movimientosHoy },
+    };
+  } catch (e) {
+    console.error('actionProactiveGreeting', e);
+    return { text: responses.saludo() };
+  }
 }
