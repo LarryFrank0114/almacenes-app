@@ -62,11 +62,19 @@ async def parse_command(request: CommandRequest):
         print(f"🚨 Error en IA: {str(e)}")
         return fallback_manual(request.text)
 
-# ✅ Función de respaldo por si la IA falla
+# ✅ Función de respaldo mejorada
 def fallback_manual(texto):
     texto_lower = texto.lower()
+    producto_limpio = texto
+    
+    # Limpiar frases comunes para quedarnos solo con el producto
     if "precio" in texto_lower or "cuesta" in texto_lower:
-        return {"intent": "PRECIO_PRODUCTO", "entities": {"producto": texto}}
+        # Quitar "cuanto cuesta", "precio de", "el", "la", "del", signos, etc.
+        producto_limpio = texto_lower.replace("cuanto cuesta", "").replace("cuánto cuesta", "").replace("precio de", "").replace("precio del", "").replace("el", "").replace("la", "").replace("los", "").replace("las", "").replace("?", "").strip()
+        return {"intent": "PRECIO_PRODUCTO", "entities": {"producto": producto_limpio}}
+        
     elif "stock" in texto_lower or "cuanto hay" in texto_lower:
-        return {"intent": "STOCK_PRODUCTO", "entities": {"producto": texto}}
+        producto_limpio = texto_lower.replace("stock de", "").replace("stock del", "").replace("cuanto hay de", "").replace("cuanto hay", "").replace("el", "").replace("la", "").replace("los", "").replace("las", "").replace("?", "").strip()
+        return {"intent": "STOCK_PRODUCTO", "entities": {"producto": producto_limpio}}
+        
     return {"intent": "UNKNOWN", "entities": {}}
