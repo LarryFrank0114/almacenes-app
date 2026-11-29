@@ -106,4 +106,9 @@ export const configuracionService = {
   updateLogo: (logo_url) => api.patch('/configuracion/logo', null, { params: { logo_url } }),
 };
 
+// ✅ Agrega esto al final de api.js
+export const jarvisService = {
+  parseCommand: (text) => api.post('/api/jarvis/parse-command', { text }),
+};
+
 export default api;
