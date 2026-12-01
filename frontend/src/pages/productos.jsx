@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { useRouter } from 'next/router'; // ✅ NUEVO
+import { useRouter } from 'next/router';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../hooks/useAuth';
 import toast from 'react-hot-toast';
@@ -9,7 +9,7 @@ import {
   FiSearch, FiFilter, FiX, FiEdit2, FiTrash2, 
   FiChevronLeft, FiChevronRight, FiRefreshCw, FiBox,
   FiEye, FiChevronsLeft, FiChevronsRight, FiPlus,
-  FiArrowUp, FiArrowDown // ✅ NUEVOS ICONOS PARA ORDENAR
+  FiArrowUp, FiArrowDown
 } from 'react-icons/fi';
 import { itemService, warehouseService } from '../services/api';
 
@@ -18,7 +18,7 @@ const PAGE_SIZE = 50;
 export default function Productos() {
   const { t } = useTranslation();
   const { canEdit, canDelete, canCreate } = useAuth();
-  const router = useRouter(); // ✅ NUEVO
+  const router = useRouter();
   
   const [items, setItems] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
@@ -37,7 +37,6 @@ export default function Productos() {
   const [totalItems, setTotalItems] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
 
-  // ✅ NUEVOS ESTADOS PARA ORDENAMIENTO
   const [sortField, setSortField] = useState('');
   const [sortOrder, setSortOrder] = useState('asc');
   
@@ -60,7 +59,6 @@ export default function Productos() {
     fetchCategorias();
   }, []);
 
-  // ✅ NUEVO: Leer ?search= de la URL (para JARVIS)
   useEffect(() => {
     if (router.isReady && router.query.search) {
       setSearchTerm(String(router.query.search));
@@ -128,7 +126,7 @@ export default function Productos() {
     setSelectedWarehouse('');
     setSelectedCategory('');
     setCurrentPage(1);
-    setSortField(''); // ✅ Limpiar ordenamiento también
+    setSortField('');
     setSortOrder('asc');
   };
 
@@ -137,7 +135,6 @@ export default function Productos() {
     setShowActionsModal(true);
   };
 
-  // ✅ Función para manejar el ordenamiento
   const handleSort = (field) => {
     if (sortField === field) {
       setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
@@ -147,14 +144,12 @@ export default function Productos() {
     }
   };
 
-  // ✅ Aplicar ordenamiento a los items (que ya vienen filtrados del backend)
   const sortedItems = [...items].sort((a, b) => {
     if (!sortField) return 0;
     
     let aVal = a[sortField];
     let bVal = b[sortField];
 
-    // Manejar nulos o indefinidos
     if (aVal === null || aVal === undefined) aVal = '';
     if (bVal === null || bVal === undefined) bVal = '';
 
@@ -166,7 +161,6 @@ export default function Productos() {
     return sortOrder === 'asc' ? aVal - bVal : bVal - aVal;
   });
 
-  // ✅ Icono de ordenamiento
   const renderSortIcon = (field) => {
     if (sortField !== field) return null;
     return sortOrder === 'asc' 
@@ -413,6 +407,10 @@ export default function Productos() {
               >
                 {t('products.stock')} {renderSortIcon('stock')}
               </th>
+              {/* ✅ NUEVA COLUMNA: UNIDAD */}
+              <th className="px-3 py-3 text-xs text-gray-400 uppercase">
+                Unidad
+              </th>
               <th 
                 className="px-3 py-3 text-xs text-gray-400 uppercase cursor-pointer hover:text-white transition-colors hidden sm:table-cell"
                 onClick={() => handleSort('precio')}
@@ -427,7 +425,8 @@ export default function Productos() {
           <tbody>
             {sortedItems.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-4 py-12 text-center text-gray-400">
+                {/* ✅ colSpan ajustado a 7 por la nueva columna */}
+                <td colSpan={7} className="px-4 py-12 text-center text-gray-400">
                   <FiBox className="w-12 h-12 text-gray-600 mx-auto mb-3" />
                   {t('products.noProducts')}
                 </td>
@@ -440,7 +439,6 @@ export default function Productos() {
                   onClick={() => handleRowClick(item)}
                 >
                   <td className="px-3 py-3 text-gray-400 font-mono text-xs whitespace-nowrap">{item.codigo}</td>
-                  {/* ✅ Tooltip para ver el nombre completo */}
                   <td className="px-3 py-3 text-white text-sm max-w-[280px]">
                     <div className="font-medium break-words" title={item.nombre}>{item.nombre}</div>
                     {item.descripcion && item.descripcion !== item.nombre && (
@@ -449,6 +447,10 @@ export default function Productos() {
                   </td>
                   <td className="px-3 py-3 text-gray-400 text-sm hidden md:table-cell whitespace-nowrap">{item.categoria}</td>
                   <td className="px-3 py-3 text-white text-sm">{item.stock}</td>
+                  {/* ✅ NUEVO DATO: UNIDAD DE MEDIDA */}
+                  <td className="px-3 py-3 text-gray-400 text-sm whitespace-nowrap">
+                    {item.unidad_medida || '—'}
+                  </td>
                   <td className="px-3 py-3 text-neon-green hidden sm:table-cell text-sm whitespace-nowrap">
                     S/ {Number(item.precio || 0).toFixed(2)}
                   </td>
