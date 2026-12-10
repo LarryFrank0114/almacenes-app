@@ -1,15 +1,39 @@
 // frontend/src/lib/jarvis/speech.js
 // Utilidades de voz para JARVIS
 
-// ✅ Buscar voz masculina (Jorge, Diego, Carlos)
+// ✅ Buscar voz masculina de forma agresiva (Windows, iOS, Android)
 function getBestMaleVoice(voices) {
+  const maleNames = ['jorge', 'raul', 'diego', 'carlos', 'pablo', 'enrique', 'juan', 'male'];
+  
+  // 1. Buscar nombres exactos de voces masculinas conocidas en español
   let maleVoice = voices.find(v => 
     v.lang.startsWith('es') && 
-    (v.name.includes('Jorge') || v.name.includes('Diego') || v.name.includes('Carlos'))
+    maleNames.some(name => v.name.toLowerCase().includes(name))
   );
-  if (!maleVoice) maleVoice = voices.find(v => v.lang.startsWith('es'));
-  if (!maleVoice) maleVoice = voices.find(v => v.lang === 'en-GB');
+  
+  // 2. Si no, cualquier voz que diga "Male" o "Hombre"
+  if (!maleVoice) {
+    maleVoice = voices.find(v => 
+      v.name.toLowerCase().includes('male') || 
+      v.name.toLowerCase().includes('hombre')
+    );
+  }
+
+  // 3. Si no, cualquier voz en español
+  if (!maleVoice) {
+    maleVoice = voices.find(v => v.lang.startsWith('es'));
+  }
+
+  // 4. Fallback a inglés británico (JARVIS original)
+  if (!maleVoice) {
+    maleVoice = voices.find(v => v.lang === 'en-GB');
+  }
+
+  // 5. Último recurso: la primera voz que haya
   if (!maleVoice) maleVoice = voices[0];
+  
+  // ✅ Log para que verifiques en consola qué voz se eligió
+  console.log('🗣️ Voz seleccionada:', maleVoice?.name, maleVoice?.lang); 
   return maleVoice;
 }
 
