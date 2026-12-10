@@ -59,12 +59,21 @@ export default function Productos() {
     fetchCategorias();
   }, []);
 
+  // ✅ Leer ?search= de la URL
   useEffect(() => {
     if (router.isReady && router.query.search) {
       setSearchTerm(String(router.query.search));
       setCurrentPage(1);
     }
   }, [router.isReady, router.query.search]);
+
+  // ✅ NUEVO: Leer ?categoria= de la URL (para JARVIS)
+  useEffect(() => {
+    if (router.isReady && router.query.categoria) {
+      setSelectedCategory(String(router.query.categoria));
+      setCurrentPage(1);
+    }
+  }, [router.isReady, router.query.categoria]);
 
   useEffect(() => {
     fetchItems();
@@ -128,6 +137,8 @@ export default function Productos() {
     setCurrentPage(1);
     setSortField('');
     setSortOrder('asc');
+    // ✅ Limpiamos también la URL para que no queden parámetros colgados
+    router.replace('/productos', undefined, { shallow: true });
   };
 
   const handleRowClick = (item) => {
@@ -407,7 +418,6 @@ export default function Productos() {
               >
                 {t('products.stock')} {renderSortIcon('stock')}
               </th>
-              {/* ✅ NUEVA COLUMNA: UNIDAD */}
               <th className="px-3 py-3 text-xs text-gray-400 uppercase">
                 Unidad
               </th>
@@ -425,7 +435,6 @@ export default function Productos() {
           <tbody>
             {sortedItems.length === 0 ? (
               <tr>
-                {/* ✅ colSpan ajustado a 7 por la nueva columna */}
                 <td colSpan={7} className="px-4 py-12 text-center text-gray-400">
                   <FiBox className="w-12 h-12 text-gray-600 mx-auto mb-3" />
                   {t('products.noProducts')}
@@ -447,7 +456,6 @@ export default function Productos() {
                   </td>
                   <td className="px-3 py-3 text-gray-400 text-sm hidden md:table-cell whitespace-nowrap">{item.categoria}</td>
                   <td className="px-3 py-3 text-white text-sm">{item.stock}</td>
-                  {/* ✅ NUEVO DATO: UNIDAD DE MEDIDA */}
                   <td className="px-3 py-3 text-gray-400 text-sm whitespace-nowrap">
                     {item.unidad_medida || '—'}
                   </td>
