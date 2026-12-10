@@ -1,22 +1,15 @@
 // frontend/src/lib/jarvis/speech.js
+// Utilidades de voz para JARVIS
 
-// ✅ NUEVO: Buscar voz masculina (Jorge, Diego, Carlos)
+// ✅ Buscar voz masculina (Jorge, Diego, Carlos)
 function getBestMaleVoice(voices) {
-  // 1. Buscar las voces de hombre que descargaste
   let maleVoice = voices.find(v => 
     v.lang.startsWith('es') && 
     (v.name.includes('Jorge') || v.name.includes('Diego') || v.name.includes('Carlos'))
   );
-  
-  // 2. Si no encuentra, buscar cualquier voz en español
   if (!maleVoice) maleVoice = voices.find(v => v.lang.startsWith('es'));
-  
-  // 3. Fallback: inglés británico (como el JARVIS original)
   if (!maleVoice) maleVoice = voices.find(v => v.lang === 'en-GB');
-  
-  // 4. Último recurso
   if (!maleVoice) maleVoice = voices[0];
-  
   return maleVoice;
 }
 
@@ -64,7 +57,7 @@ export async function speak(text) {
   
   if (selectedVoice) utterance.voice = selectedVoice;
   utterance.rate = 1.0;
-  utterance.pitch = 0.85; // Un poco más grave para sonar como JARVIS
+  utterance.pitch = 0.85; // Tono más grave tipo JARVIS
   utterance.volume = 1.0;
   
   window.speechSynthesis.speak(utterance);
@@ -118,14 +111,17 @@ export function setupRecognition({ onStart, onResult, onError, onEnd }) {
   return recognition;
 }
 
+// ✅ NUEVO: Reconocimiento pasivo con reinicio seguro para Windows
 export function setupPassiveRecognition({ onWake, onError, onStatusChange }) {
   const recognition = buildRecognition();
   if (!recognition) return null;
 
   recognition.continuous = true;
   recognition.interimResults = true;
+
   let stopped = false;
   let restartTimer = null;
+  let isStarting = false; // ✅ Evita reinicios dobles
 
   const triggerWake = () => {
     if (stopped) return;
@@ -145,26 +141,35 @@ export function setupPassiveRecognition({ onWake, onError, onStatusChange }) {
   };
 
   recognition.onerror = (event) => {
-    if (event.error === 'no-speech' || event.error === 'aborted') return;
+    // ✅ Ignorar 'aborted' y 'no-speech' porque son parte del ciclo de Chrome
+    if (event.error === 'aborted' || event.error === 'no-speech') {
+      return;
+    }
     onError?.(event);
   };
 
   recognition.onend = () => {
+    isStarting = false;
     if (stopped) {
       onStatusChange?.('stopped');
       return;
     }
+    // ✅ Esperar 300ms antes de reiniciar para evitar el choque de sesiones en Windows
     restartTimer = setTimeout(() => {
-      if (!stopped) {
+      if (!stopped && !isStarting) {
+        isStarting = true;
         try { recognition.start(); } catch (e) {}
       }
-    }, 400);
+    }, 300);
   };
 
   return {
     start: () => {
       stopped = false;
-      try { recognition.start(); } catch (e) {}
+      if (!isStarting) {
+        isStarting = true;
+        try { recognition.start(); } catch (e) {}
+      }
       onStatusChange?.('listening');
     },
     stop: () => {
