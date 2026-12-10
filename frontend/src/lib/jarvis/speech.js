@@ -111,7 +111,7 @@ export function setupRecognition({ onStart, onResult, onError, onEnd }) {
   return recognition;
 }
 
-// ✅ NUEVO: Reconocimiento pasivo con reinicio seguro para Windows
+// ✅ Reconocimiento pasivo con liberación de hardware para Windows
 export function setupPassiveRecognition({ onWake, onError, onStatusChange }) {
   const recognition = buildRecognition();
   if (!recognition) return null;
@@ -121,12 +121,21 @@ export function setupPassiveRecognition({ onWake, onError, onStatusChange }) {
 
   let stopped = false;
   let restartTimer = null;
-  let isStarting = false; // ✅ Evita reinicios dobles
+  let isStarting = false;
 
-  const triggerWake = () => {
+  const triggerWake = async () => {
     if (stopped) return;
     onStatusChange?.('wake_detected');
     try { recognition.stop(); } catch (e) {}
+    
+    // ✅ TRUCO: Pedir el micrófono explícitamente y cerrarlo para liberar el hardware
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach(track => track.stop());
+    } catch (e) {
+      console.warn('No se pudo liberar el micrófono', e);
+    }
+
     onWake?.();
   };
 
@@ -141,7 +150,6 @@ export function setupPassiveRecognition({ onWake, onError, onStatusChange }) {
   };
 
   recognition.onerror = (event) => {
-    // ✅ Ignorar 'aborted' y 'no-speech' porque son parte del ciclo de Chrome
     if (event.error === 'aborted' || event.error === 'no-speech') {
       return;
     }
@@ -154,13 +162,13 @@ export function setupPassiveRecognition({ onWake, onError, onStatusChange }) {
       onStatusChange?.('stopped');
       return;
     }
-    // ✅ Esperar 300ms antes de reiniciar para evitar el choque de sesiones en Windows
+    // ✅ Esperar 500ms (medio segundo) para dar tiempo a Windows a liberar el micro
     restartTimer = setTimeout(() => {
       if (!stopped && !isStarting) {
         isStarting = true;
         try { recognition.start(); } catch (e) {}
       }
-    }, 300);
+    }, 500);
   };
 
   return {
