@@ -29,7 +29,6 @@ export async function actionPrecioProducto({ producto }) {
     const res = await itemService.getAll({ search: producto, limit: 50 });
     let data = Array.isArray(res.data) ? res.data : (res.data?.data || []);
     
-    // Si falla, intentamos con la primera palabra
     if (data.length === 0) {
       const primeraPalabra = producto.split(' ')[0];
       const resFallback = await itemService.getAll({ search: primeraPalabra, limit: 50 });
@@ -60,7 +59,7 @@ export async function actionPrecioProducto({ producto }) {
   }
 }
 
-// ✅ 2) Stock de producto (Búsqueda tolerante a errores y URL limpia)
+// ✅ 2) Stock de producto (Búsqueda tolerante a errores)
 export async function actionStockProducto({ producto }) {
   try {
     const res = await itemService.getAll({ search: producto, limit: 50 });
@@ -87,7 +86,6 @@ export async function actionStockProducto({ producto }) {
     });
 
     // ✅ TRUCO: Usamos la primera palabra (ej. "cemento") para la URL
-    // Esto evita que la página de productos busque la frase con errores ("portnd")
     const palabraBusqueda = producto.split(' ')[0];
     const searchUrl = `/productos?search=${encodeURIComponent(palabraBusqueda)}`;
 
@@ -95,21 +93,21 @@ export async function actionStockProducto({ producto }) {
       const item = matches[0];
       return {
         text: responses.stockProducto({ producto: item.nombre, cantidad: item.stock, unidad: item.unidad_medida }),
-        route: searchUrl, // ✅ Usamos la palabra limpia
+        route: searchUrl,
       };
     }
 
     if (matches.length > 1) {
       return {
         text: responses.stockProductoMultiples({ producto, count: matches.length }),
-        route: searchUrl, // ✅ Usamos la palabra limpia
+        route: searchUrl,
       };
     }
 
     const item = data[0];
     return {
       text: responses.stockProducto({ producto: item.nombre, cantidad: item.stock, unidad: item.unidad_medida }),
-      route: searchUrl, // ✅ Usamos la palabra limpia
+      route: searchUrl,
     };
 
   } catch (e) {
@@ -118,16 +116,16 @@ export async function actionStockProducto({ producto }) {
   }
 }
 
-// ✅ NUEVO: Mostrar productos de una categoría específica
+// ✅ 3) Mostrar productos de una categoría específica
 export async function actionCategoriaProductos({ categoria }) {
   try {
-    // Buscamos productos que tengan esa categoría
     const res = await itemService.getAll({ categoria: categoria, limit: 500 });
     const data = Array.isArray(res.data) ? res.data : (res.data?.data || []);
 
     return {
       text: responses.categoriaProductos({ categoria, count: data.length }),
-      route: `/productos?search=${encodeURIComponent(categoria)}`, // Redirige a la búsqueda general
+      // ✅ CAMBIO CLAVE: Usamos ?categoria= en lugar de ?search=
+      route: `/productos?categoria=${encodeURIComponent(categoria)}`, 
     };
   } catch (e) {
     console.error('actionCategoriaProductos', e);
@@ -135,7 +133,7 @@ export async function actionCategoriaProductos({ categoria }) {
   }
 }
 
-// ✅ 3) Último movimiento
+// ✅ 4) Último movimiento
 export async function actionUltimoMovimiento() {
   try {
     const res = await movimientoService.getAll({ limit: 5 });
@@ -160,12 +158,12 @@ export async function actionUltimoMovimiento() {
   }
 }
 
-// ✅ 4) Quién soy
+// ✅ 5) Quién soy
 export function actionQuienSoy({ email, rol }) {
   return { text: responses.quienSoy({ email: email || 'Usuario', rol: rol || 'No asignado' }) };
 }
 
-// ✅ 5) Total de productos
+// ✅ 6) Total de productos
 export async function actionTotalProductos() {
   try {
     const res = await itemService.getPaginated({ skip: 0, limit: 1 });
@@ -177,7 +175,7 @@ export async function actionTotalProductos() {
   }
 }
 
-// ✅ 6) Movimientos por rango
+// ✅ 7) Movimientos por rango
 export async function actionMovimientosRango({ rango }) {
   try {
     const { desde, hasta } = getDateRange(rango);
@@ -202,7 +200,7 @@ export async function actionMovimientosRango({ rango }) {
   }
 }
 
-// ✅ 7) Productos con stock bajo
+// ✅ 8) Productos con stock bajo
 export async function actionStockBajo() {
   try {
     const res = await itemService.getAll({ limit: 5000 });
@@ -218,7 +216,7 @@ export async function actionStockBajo() {
   }
 }
 
-// ✅ 8) Movimientos por categoría
+// ✅ 9) Movimientos por categoría
 export async function actionMovimientosCategoria({ categoria, rango = 'hoy' }) {
   try {
     const { desde, hasta } = getDateRange(rango);
@@ -257,7 +255,7 @@ export async function actionMovimientosCategoria({ categoria, rango = 'hoy' }) {
   }
 }
 
-// ✅ 9) Stock por almacén
+// ✅ 10) Stock por almacén
 export async function actionStockPorAlmacen({ almacen }) {
   try {
     const almRes = await warehouseService.getAll();
@@ -291,7 +289,7 @@ export async function actionStockPorAlmacen({ almacen }) {
   }
 }
 
-// ✅ 10) Top productos
+// ✅ 11) Top productos
 export async function actionTopProductos({ cantidad = 5, criterio = 'stock' }) {
   try {
     const res = await itemService.getAll({ limit: 5000 });
@@ -312,12 +310,12 @@ export async function actionTopProductos({ cantidad = 5, criterio = 'stock' }) {
   }
 }
 
-// ✅ 11) Navegación
+// ✅ 12) Navegación
 export function actionNav({ route, response }) {
   return { text: response, route };
 }
 
-// ✅ 12) Saludo
+// ✅ 13) Saludo
 export function actionSaludo() {
   return { text: responses.saludo() };
 }
