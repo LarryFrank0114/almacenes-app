@@ -4,7 +4,6 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import { FiMic, FiMicOff, FiX, FiPower, FiInfo, FiTrash2 } from 'react-icons/fi';
 import { speak, speakAsync, unlockSpeech, setupRecognition, setupPassiveRecognition, isIOS } from '../../lib/jarvis/speech';
-// ✅ Importamos procesarComandoIA (el nombre nuevo)
 import { 
   procesarComandoIA, 
   actionStockProducto, 
@@ -17,13 +16,13 @@ import {
   actionPrecioProducto,
   actionUltimoMovimiento,
   actionQuienSoy,
+  actionCategoriaProductos,
   actionNav, 
   actionSaludo, 
   actionProactiveGreeting, 
   prepareMovSalida, 
   prepareMovEntrada, 
   executeMovimiento, 
-  actionCategoriaProductos, // ✅ Agregar
   cancelMovimiento 
 } from '../../lib/jarvis/actions';
 import { setPendingAction, getPendingAction, clearPendingAction, hasPendingAction } from '../../lib/jarvis/executor';
@@ -103,8 +102,7 @@ export default function Jarvis() {
 
         let parsed = null;
         for (const alt of alternatives) {
-          // ✅ Usamos el nombre nuevo aquí también
-          const p = await procesarComandoIA(alt); 
+          const p = await procesarComandoIA(alt);
           if (p.intent !== 'UNKNOWN') {
             parsed = { ...p, originalText: alt };
             break;
@@ -118,7 +116,7 @@ export default function Jarvis() {
         console.error('Error de reconocimiento:', event.error);
         setIsListening(false);
         if (event.error === 'aborted') {
-          addMessage('Sistema', 'Micrófono interrumpido, intente de nuevo.');
+          // Silencioso para no llenar el chat de errores si es por el cambio de modo
         } else if (event.error === 'no-speech') {
           addMessage('Sistema', 'No se detectó voz.');
         } else {
@@ -127,10 +125,12 @@ export default function Jarvis() {
       },
       onEnd: () => {
         setIsListening(false);
+        // ✅ SOLO reanudamos el pasivo si NO es iOS y el modo pasivo está habilitado
+        // Damos 1.5 segundos de margen para que Windows libere el hardware
         if (!isIOSDevice && wakeEnabledRef.current && passiveRef.current) {
           setTimeout(() => {
             try { passiveRef.current.start(); } catch (e) {}
-          }, 600);
+          }, 1500);
         }
       },
     });
@@ -147,12 +147,20 @@ export default function Jarvis() {
         passiveRef.current = setupPassiveRecognition({
           onWake: async () => {
             addMessage('Sistema', 'Wake word detectada. Escuchando comando...');
+            
+            // ✅ Detenemos el pasivo para ceder el turno al activo
+            if (passiveRef.current) {
+              passiveRef.current.stop();
+            }
+            
             await speakAsync('Le escucho, señor.');
+            
+            // ✅ Damos 1 segundo para que el hardware se libere antes de encender el activo
             setTimeout(() => {
               if (recognitionRef.current) {
-                try { recognitionRef.current.start(); } catch (e) {}
+                try { recognitionRef.current.start(); } catch (e) { console.error(e); }
               }
-            }, isIOSDevice ? 2000 : 300);
+            }, 1000);
           },
           onError: (event) => {
             console.error('Error wake:', event.error);
@@ -172,7 +180,6 @@ export default function Jarvis() {
     setIsProcessing(true);
     unlockSpeech();
 
-    // ✅ Usamos el nombre nuevo en la llamada de texto
     const { intent, entities } = parsed || await procesarComandoIA(text);
     let result = { text: '', route: '' };
 
@@ -221,9 +228,9 @@ export default function Jarvis() {
         case 'MOVIMIENTOS_CATEGORIA': result = await actionMovimientosCategoria(entities); break;
         case 'STOCK_POR_ALMACEN': result = await actionStockPorAlmacen(entities); break;
         case 'TOP_PRODUCTOS': result = await actionTopProductos(entities); break;
+        case 'CATEGORIA_PRODUCTOS': result = await actionCategoriaProductos(entities); break;
         case 'NAV': result = actionNav(entities); break;
         case 'SALUDO': result = actionSaludo(); break;
-        case 'CATEGORIA_PRODUCTOS': result = await actionCategoriaProductos(entities); break;
         default: result = { text: responses.unknown() };
       }
     } catch (e) {
