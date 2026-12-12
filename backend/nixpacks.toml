@@ -1,12 +1,10 @@
+# backend/nixpacks.toml
 [phases.setup]
-nixPkgs = ["python311", "gcc", "rustc", "cargo"]
+nixPkgs = ["python311", "gcc", "rust", "cargo"]
+aptPkgs = ["ffmpeg"]
 
 [phases.install]
 cmds = ["pip install -r requirements.txt"]
 
 [phases.start]
 cmd = "python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT"
-
-# backend/nixpacks.toml
-[phases.setup]
-aptPkgs = ["ffmpeg"]

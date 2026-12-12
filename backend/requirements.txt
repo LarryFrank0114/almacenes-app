@@ -17,5 +17,4 @@ resend==0.7.0
 openpyxl==3.1.2
 google-genai
 openai-whisper
-ffmpeg-python
 imageio-ffmpeg
