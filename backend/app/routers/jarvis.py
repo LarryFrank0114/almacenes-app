@@ -2,12 +2,20 @@
 import os
 import json
 import asyncio
-from fastapi import APIRouter
+import tempfile
+from fastapi import APIRouter, HTTPException, File, UploadFile
 from pydantic import BaseModel
 from google import genai
+import whisper
 
+# Configurar Gemini
 client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 router = APIRouter()
+
+# ✅ Cargar modelo Whisper (tiny para no saturar Railway)
+print("Cargando modelo Whisper...")
+whisper_model = whisper.load_model("tiny")
+print("Modelo Whisper cargado con éxito.")
 
 class CommandRequest(BaseModel):
     text: str
@@ -25,6 +33,7 @@ Intenciones válidas:
 - TOTAL_PRODUCTOS
 - STOCK_BAJO
 - MOVIMIENTOS_RANGO: {"rango": "hoy" | "ayer" | "semana" | "mes"}
+- CATEGORIA_PRODUCTOS: {"categoria": "nombre"}
 - SALUDO
 - UNKNOWN
 """
@@ -54,7 +63,29 @@ async def parse_command(request: CommandRequest):
         return json.loads(texto_respuesta)
         
     except Exception as e:
-        # ✅ Si Gemini falla, NO inventamos nada. Devolvemos UNKNOWN.
-        # El frontend usará intents.js que es exacto.
         print(f"🚨 Error en IA o Timeout: {str(e)}")
+        # Si Gemini falla, devolvemos UNKNOWN y el frontend usa reglas locales
         return {"intent": "UNKNOWN", "entities": {}}
+
+@router.post("/transcribe")
+async def transcribe_audio(file: UploadFile = File(...)):
+    try:
+        # Guardamos el archivo temporalmente
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".webm") as temp_audio:
+            content = await file.read()
+            temp_audio.write(content)
+            temp_path = temp_audio.name
+
+        # Transcribimos con Whisper (forzamos español)
+        print("🎤 Transcribiendo audio con Whisper...")
+        result = whisper_model.transcribe(temp_path, language="es")
+        
+        # Limpiamos el archivo temporal
+        os.remove(temp_path)
+        
+        texto_final = result["text"].strip()
+        print(f"📝 Whisper transcribió: {texto_final}")
+        return {"text": texto_final}
+    except Exception as e:
+        print(f"🚨 Error en Whisper: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error en transcripción: {str(e)}")

@@ -4,14 +4,11 @@ const API_URL = 'https://almacenes-app-production.up.railway.app';
 
 const api = axios.create({
   baseURL: API_URL,
-  // ⚠️ NO poner 'Content-Type' por defecto aquí.
-  // Axios lo pone automáticamente según el body (JSON o FormData).
 });
 
 // ✅ Interceptor para forzar HTTPS y enviar email del usuario
 api.interceptors.request.use(
   (config) => {
-    // Forzar HTTPS
     if (config.baseURL && config.baseURL.startsWith('http://')) {
       config.baseURL = config.baseURL.replace('http://', 'https://');
     }
@@ -19,7 +16,6 @@ api.interceptors.request.use(
       config.url = config.url.replace('http://', 'https://');
     }
 
-    // ✅ Enviar email del usuario logueado (si existe)
     if (typeof window !== 'undefined') {
       try {
         const authData = localStorage.getItem('sb-voiarysvrncxnyegsitm-auth-token');
@@ -39,11 +35,8 @@ api.interceptors.request.use(
             }
           }
         }
-      } catch (e) {
-        // Silencioso
-      }
+      } catch (e) {}
     }
-
     return config;
   },
   (error) => Promise.reject(error)
@@ -66,31 +59,21 @@ export const itemService = {
   delete: (id) => api.delete(`/items/${id}/`),
   updateStock: (id, cantidad) => api.patch(`/items/${id}/stock`, null, { params: { cantidad } }),
   getStats: () => api.get('/items/stats/count'),
-
-  // ✅ Analizar Excel sin modificar la BD
-  // Retorna: { total_filas, total_cambios, total_no_encontrados, total_errores, cambios, no_encontrados, errores }
   previewBulkUpdate: (file) => {
     const formData = new FormData();
     formData.append('file', file);
     return api.post('/items/preview-bulk-update', formData, {
-      // Dejar que axios ponga el Content-Type con boundary automáticamente
       headers: { 'Content-Type': undefined }
     });
   },
-
-  // ✅ Aplicar los cambios aprobados
-  // Recibe: [{ item_id, stock_nuevo }, ...]
-  // Retorna: { message, actualizados, errores, detalle_errores }
-  applyBulkUpdate: (cambios) => {
-    return api.post('/items/apply-bulk-update', cambios);
-  },
+  applyBulkUpdate: (cambios) => api.post('/items/apply-bulk-update', cambios),
 };
 
 export const movimientoService = {
   getAll: (params) => api.get('/movimientos/', { params }),
   getById: (id) => api.get(`/movimientos/${id}/`),
   create: (data) => api.post('/movimientos/', data),
-  update: (id, data) => api.put(`/movimientos/${id}/`, data), // ✅ NUEVO MÉTODO
+  update: (id, data) => api.put(`/movimientos/${id}/`, data),
   delete: (id) => api.delete(`/movimientos/${id}/`),
 };
 
@@ -106,9 +89,16 @@ export const configuracionService = {
   updateLogo: (logo_url) => api.patch('/configuracion/logo', null, { params: { logo_url } }),
 };
 
-// ✅ Agrega esto al final de api.js
+// ✅ SERVICIOS DE JARVIS (Texto + Whisper)
 export const jarvisService = {
   parseCommand: (text) => api.post('/api/jarvis/parse-command', { text }),
+  transcribeAudio: (audioBlob) => {
+    const formData = new FormData();
+    formData.append('file', audioBlob, 'audio.webm');
+    return api.post('/api/jarvis/transcribe', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    });
+  }
 };
 
 export default api;

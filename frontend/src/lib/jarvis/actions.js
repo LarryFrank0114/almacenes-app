@@ -7,7 +7,17 @@ import { getDateRange, labelRango } from './helpers';
 
 const hoy = () => new Date().toISOString().split('T')[0];
 
-// ✅ Función para parsear usando IA (con fallback a reglas locales)
+// ✅ NUEVO: Transcribir audio usando Whisper en el backend
+export async function transcribirConWhisper(audioBlob) {
+  try {
+    const res = await jarvisService.transcribeAudio(audioBlob);
+    return res.data.text;
+  } catch (e) {
+    console.error('Error al transcribir con Whisper:', e);
+    return null;
+  }
+}
+
 export async function procesarComandoIA(text) {
   try {
     const res = await jarvisService.parseCommand(text);
@@ -23,32 +33,25 @@ export async function procesarComandoIA(text) {
   return parseCommandLocal(text);
 }
 
-// ✅ 1) Precio de producto (Búsqueda tolerante a errores)
 export async function actionPrecioProducto({ producto }) {
   try {
     const res = await itemService.getAll({ search: producto, limit: 50 });
     let data = Array.isArray(res.data) ? res.data : (res.data?.data || []);
-    
     if (data.length === 0) {
       const primeraPalabra = producto.split(' ')[0];
       const resFallback = await itemService.getAll({ search: primeraPalabra, limit: 50 });
       data = Array.isArray(resFallback.data) ? resFallback.data : (resFallback.data?.data || []);
     }
-
     if (data.length === 0) return { text: responses.precioProductoNoEncontrado({ producto }) };
-
     const palabras = producto.toLowerCase().split(' ').filter(p => p.length > 2);
     const similar = (a, b) => a.includes(b) || b.includes(a) || a.substring(0, 4) === b.substring(0, 4);
-
     const matches = data.filter(item => {
       const nombreLower = item.nombre.toLowerCase();
       return palabras.some(palabra => 
         nombreLower.split(' ').some(palabraProducto => similar(palabraProducto, palabra))
       );
     });
-
     const item = matches.length > 0 ? matches[0] : data[0];
-    
     return {
       text: responses.precioProducto({ producto: item.nombre, precio: item.precio, moneda: 'S/' }),
       route: `/productos?search=${encodeURIComponent(item.nombre)}`,
@@ -59,36 +62,26 @@ export async function actionPrecioProducto({ producto }) {
   }
 }
 
-// ✅ 2) Stock de producto (Búsqueda tolerante a errores)
 export async function actionStockProducto({ producto }) {
   try {
     const res = await itemService.getAll({ search: producto, limit: 50 });
     let data = Array.isArray(res.data) ? res.data : (res.data?.data || []);
-
     if (data.length === 0) {
       const primeraPalabra = producto.split(' ')[0];
       const resFallback = await itemService.getAll({ search: primeraPalabra, limit: 50 });
       data = Array.isArray(resFallback.data) ? resFallback.data : (resFallback.data?.data || []);
     }
-
-    if (data.length === 0) {
-      return { text: responses.stockProductoNoEncontrado({ producto }) };
-    }
-
+    if (data.length === 0) return { text: responses.stockProductoNoEncontrado({ producto }) };
     const palabras = producto.toLowerCase().split(' ').filter(p => p.length > 2);
     const similar = (a, b) => a.includes(b) || b.includes(a) || a.substring(0, 4) === b.substring(0, 4);
-
     const matches = data.filter(item => {
       const nombreLower = item.nombre.toLowerCase();
       return palabras.some(palabra => 
         nombreLower.split(' ').some(palabraProducto => similar(palabraProducto, palabra))
       );
     });
-
-    // ✅ TRUCO: Usamos la primera palabra (ej. "cemento") para la URL
     const palabraBusqueda = producto.split(' ')[0];
     const searchUrl = `/productos?search=${encodeURIComponent(palabraBusqueda)}`;
-
     if (matches.length === 1) {
       const item = matches[0];
       return {
@@ -96,36 +89,30 @@ export async function actionStockProducto({ producto }) {
         route: searchUrl,
       };
     }
-
     if (matches.length > 1) {
       return {
         text: responses.stockProductoMultiples({ producto, count: matches.length }),
         route: searchUrl,
       };
     }
-
     const item = data[0];
     return {
       text: responses.stockProducto({ producto: item.nombre, cantidad: item.stock, unidad: item.unidad_medida }),
       route: searchUrl,
     };
-
   } catch (e) {
     console.error('actionStockProducto', e);
     return { text: responses.error() };
   }
 }
 
-// ✅ 3) Mostrar productos de una categoría específica
 export async function actionCategoriaProductos({ categoria }) {
   try {
     const res = await itemService.getAll({ categoria: categoria, limit: 500 });
     const data = Array.isArray(res.data) ? res.data : (res.data?.data || []);
-
     return {
       text: responses.categoriaProductos({ categoria, count: data.length }),
-      // ✅ CAMBIO CLAVE: Usamos ?categoria= en lugar de ?search=
-      route: `/productos?categoria=${encodeURIComponent(categoria)}`, 
+      route: `/productos?categoria=${encodeURIComponent(categoria)}`,
     };
   } catch (e) {
     console.error('actionCategoriaProductos', e);
@@ -133,16 +120,13 @@ export async function actionCategoriaProductos({ categoria }) {
   }
 }
 
-// ✅ 4) Último movimiento
 export async function actionUltimoMovimiento() {
   try {
     const res = await movimientoService.getAll({ limit: 5 });
     const movimientos = res.data?.data || [];
     if (movimientos.length === 0) return { text: responses.ultimoMovimientoNoEncontrado() };
-    
     const ultimo = movimientos[0]; 
     const prod = ultimo.detalles && ultimo.detalles.length > 0 ? ultimo.detalles[0].item_nombre : 'productos';
-    
     return {
       text: responses.ultimoMovimiento({
         usuario: ultimo.usuario_email || 'un usuario',
@@ -158,12 +142,10 @@ export async function actionUltimoMovimiento() {
   }
 }
 
-// ✅ 5) Quién soy
 export function actionQuienSoy({ email, rol }) {
   return { text: responses.quienSoy({ email: email || 'Usuario', rol: rol || 'No asignado' }) };
 }
 
-// ✅ 6) Total de productos
 export async function actionTotalProductos() {
   try {
     const res = await itemService.getPaginated({ skip: 0, limit: 1 });
@@ -175,7 +157,6 @@ export async function actionTotalProductos() {
   }
 }
 
-// ✅ 7) Movimientos por rango
 export async function actionMovimientosRango({ rango }) {
   try {
     const { desde, hasta } = getDateRange(rango);
@@ -200,7 +181,6 @@ export async function actionMovimientosRango({ rango }) {
   }
 }
 
-// ✅ 8) Productos con stock bajo
 export async function actionStockBajo() {
   try {
     const res = await itemService.getAll({ limit: 5000 });
@@ -216,7 +196,6 @@ export async function actionStockBajo() {
   }
 }
 
-// ✅ 9) Movimientos por categoría
 export async function actionMovimientosCategoria({ categoria, rango = 'hoy' }) {
   try {
     const { desde, hasta } = getDateRange(rango);
@@ -226,7 +205,6 @@ export async function actionMovimientosCategoria({ categoria, rango = 'hoy' }) {
       limit: 200,
     });
     const movimientos = res.data?.data || [];
-
     const itemsRes = await itemService.getAll({ limit: 5000 });
     const allItems = Array.isArray(itemsRes.data) ? itemsRes.data : (itemsRes.data?.data || []);
     const categoriaNorm = categoria.toLowerCase();
@@ -235,11 +213,9 @@ export async function actionMovimientosCategoria({ categoria, rango = 'hoy' }) {
         .filter(i => (i.categoria || '').toLowerCase().includes(categoriaNorm))
         .map(i => i.id)
     );
-
     const filtrados = movimientos.filter(m =>
       (m.detalles || []).some(d => itemIdsCategoria.has(d.item_id))
     );
-
     return {
       text: responses.movimientosCategoria({
         categoria,
@@ -255,26 +231,18 @@ export async function actionMovimientosCategoria({ categoria, rango = 'hoy' }) {
   }
 }
 
-// ✅ 10) Stock por almacén
 export async function actionStockPorAlmacen({ almacen }) {
   try {
     const almRes = await warehouseService.getAll();
     const almacenes = Array.isArray(almRes.data) ? almRes.data : (almRes.data?.data || []);
     const almNorm = almacen.toLowerCase();
     const matches = almacenes.filter(a => (a.nombre || '').toLowerCase().includes(almNorm));
-
-    if (matches.length === 0) {
-      return { text: responses.stockPorAlmacenNoEncontrado({ almacen }) };
-    }
-    if (matches.length > 1) {
-      return { text: responses.stockPorAlmacenMultiples({ almacen, count: matches.length }) };
-    }
-
+    if (matches.length === 0) return { text: responses.stockPorAlmacenNoEncontrado({ almacen }) };
+    if (matches.length > 1) return { text: responses.stockPorAlmacenMultiples({ almacen, count: matches.length }) };
     const target = matches[0];
     const itemsRes = await itemService.getAll({ almacen_id: target.id, limit: 5000 });
     const items = Array.isArray(itemsRes.data) ? itemsRes.data : (itemsRes.data?.data || []);
     const totalStock = items.reduce((acc, i) => acc + Number(i.stock || 0), 0);
-
     return {
       text: responses.stockPorAlmacen({
         almacen: target.nombre,
@@ -289,7 +257,6 @@ export async function actionStockPorAlmacen({ almacen }) {
   }
 }
 
-// ✅ 11) Top productos
 export async function actionTopProductos({ cantidad = 5, criterio = 'stock' }) {
   try {
     const res = await itemService.getAll({ limit: 5000 });
@@ -299,7 +266,6 @@ export async function actionTopProductos({ cantidad = 5, criterio = 'stock' }) {
       const bVal = criterio === 'stock' ? Number(b.stock || 0) : Number(b.precio || 0);
       return bVal - aVal;
     }).slice(0, cantidad);
-
     return {
       text: responses.topProductos({ criterio, items: sorted }),
       route: '/productos',
@@ -310,29 +276,20 @@ export async function actionTopProductos({ cantidad = 5, criterio = 'stock' }) {
   }
 }
 
-// ✅ 12) Navegación
 export function actionNav({ route, response }) {
   return { text: response, route };
 }
 
-// ✅ 13) Saludo
 export function actionSaludo() {
   return { text: responses.saludo() };
 }
 
-// ============ EJECUTOR ============
 export async function prepareMovSalida({ producto, cantidad, destino }) {
   try {
     const res = await itemService.getAll({ search: producto, limit: 20 });
     const data = Array.isArray(res.data) ? res.data : (res.data?.data || []);
-
-    if (data.length === 0) {
-      return { type: 'error', text: responses.movProductoNoEncontrado({ producto }) };
-    }
-    if (data.length > 1) {
-      return { type: 'error', text: responses.movProductoMultiples({ producto, count: data.length }) };
-    }
-
+    if (data.length === 0) return { type: 'error', text: responses.movProductoNoEncontrado({ producto }) };
+    if (data.length > 1) return { type: 'error', text: responses.movProductoMultiples({ producto, count: data.length }) };
     const item = data[0];
     if (Number(item.stock) < Number(cantidad)) {
       return {
@@ -344,7 +301,6 @@ export async function prepareMovSalida({ producto, cantidad, destino }) {
         }),
       };
     }
-
     return {
       type: 'pending',
       text: responses.movSalidaConfirmar({
@@ -377,14 +333,8 @@ export async function prepareMovEntrada({ producto, cantidad, proveedor }) {
   try {
     const res = await itemService.getAll({ search: producto, limit: 20 });
     const data = Array.isArray(res.data) ? res.data : (res.data?.data || []);
-
-    if (data.length === 0) {
-      return { type: 'error', text: responses.movProductoNoEncontrado({ producto }) };
-    }
-    if (data.length > 1) {
-      return { type: 'error', text: responses.movProductoMultiples({ producto, count: data.length }) };
-    }
-
+    if (data.length === 0) return { type: 'error', text: responses.movProductoNoEncontrado({ producto }) };
+    if (data.length > 1) return { type: 'error', text: responses.movProductoMultiples({ producto, count: data.length }) };
     const item = data[0];
     return {
       type: 'pending',
@@ -451,7 +401,6 @@ export async function actionProactiveGreeting() {
       i => Number(i.stock) <= Number(i.stock_minimo || 5)
     ).length;
     const movimientosHoy = movRes.data?.total || 0;
-
     return {
       text: responses.proactiveGreeting({ stockBajoCount, movimientosHoy }),
       meta: { stockBajoCount, movimientosHoy },
