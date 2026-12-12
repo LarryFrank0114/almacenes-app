@@ -1,4 +1,5 @@
 # backend/app/routers/jarvis.py
+import imageio_ffmpeg
 import os
 import json
 import asyncio
@@ -7,6 +8,9 @@ from fastapi import APIRouter, HTTPException, File, UploadFile
 from pydantic import BaseModel
 from google import genai
 import whisper
+
+# ✅ Forzar a Whisper a usar el ffmpeg de imageio
+os.environ["PATH"] += os.pathsep + os.path.dirname(imageio_ffmpeg.get_ffmpeg_exe())
 
 # Configurar Gemini
 client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
@@ -78,7 +82,8 @@ async def transcribe_audio(file: UploadFile = File(...)):
 
         # Transcribimos con Whisper (forzamos español)
         print("🎤 Transcribiendo audio con Whisper...")
-        result = whisper_model.transcribe(temp_path, language="es")
+        # ✅ Forzamos el formato de audio para evitar errores de decodificación
+        result = whisper_model.transcribe(temp_path, language="es", fp16=False)
         
         # Limpiamos el archivo temporal
         os.remove(temp_path)
