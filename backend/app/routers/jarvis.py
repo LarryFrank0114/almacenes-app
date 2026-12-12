@@ -1,16 +1,21 @@
 # backend/app/routers/jarvis.py
-import imageio_ffmpeg
 import os
 import json
 import asyncio
 import tempfile
-from fastapi import APIRouter, HTTPException, File, UploadFile
+from fastapi import APIRouter, HTTPException, File, UploadFile, Body
 from pydantic import BaseModel
 from google import genai
 import whisper
+import imageio_ffmpeg  # ✅ Importante
 
-# ✅ Forzar a Whisper a usar el ffmpeg de imageio
-os.environ["PATH"] += os.pathsep + os.path.dirname(imageio_ffmpeg.get_ffmpeg_exe())
+# ✅ FORZAR EL USO DEL FFMPEG DE IMAGEIO
+# Esto le dice a Whisper que use el ffmpeg que instalamos con pip
+try:
+    os.environ["PATH"] += os.pathsep + os.path.dirname(imageio_ffmpeg.get_ffmpeg_exe())
+    print("✅ ffmpeg de imageio configurado en el PATH")
+except Exception as e:
+    print(f"⚠️ Advertencia al configurar ffmpeg: {e}")
 
 # Configurar Gemini
 client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
@@ -71,21 +76,19 @@ async def parse_command(request: CommandRequest):
         # Si Gemini falla, devolvemos UNKNOWN y el frontend usa reglas locales
         return {"intent": "UNKNOWN", "entities": {}}
 
+# ✅ Endpoint de Whisper para transcribir audio
 @router.post("/transcribe")
-async def transcribe_audio(file: UploadFile = File(...)):
+async def transcribe_audio(file: bytes = Body(..., media_type="audio/webm")):
     try:
-        # Guardamos el archivo temporalmente
+        # Guardamos los bytes directamente en un archivo temporal
         with tempfile.NamedTemporaryFile(delete=False, suffix=".webm") as temp_audio:
-            content = await file.read()
-            temp_audio.write(content)
+            temp_audio.write(file)
             temp_path = temp_audio.name
 
-        # Transcribimos con Whisper (forzamos español)
         print("🎤 Transcribiendo audio con Whisper...")
-        # ✅ Forzamos el formato de audio para evitar errores de decodificación
+        # ✅ Forzamos fp16=False para que funcione bien en CPU
         result = whisper_model.transcribe(temp_path, language="es", fp16=False)
         
-        # Limpiamos el archivo temporal
         os.remove(temp_path)
         
         texto_final = result["text"].strip()
