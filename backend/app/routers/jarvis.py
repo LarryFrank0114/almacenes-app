@@ -76,24 +76,36 @@ async def parse_command(request: CommandRequest):
         # Si Gemini falla, devolvemos UNKNOWN y el frontend usa reglas locales
         return {"intent": "UNKNOWN", "entities": {}}
 
-# ✅ Endpoint de Whisper para transcribir audio
 @router.post("/transcribe")
 async def transcribe_audio(file: bytes = Body(..., media_type="audio/webm")):
     try:
-        # Guardamos los bytes directamente en un archivo temporal
+        print(f"📦 Recibiendo audio de {len(file)} bytes")
+        
+        # Guardamos los bytes en un archivo temporal
         with tempfile.NamedTemporaryFile(delete=False, suffix=".webm") as temp_audio:
             temp_audio.write(file)
             temp_path = temp_audio.name
+            
+        print(f"💾 Archivo guardado en: {temp_path}")
+        print(f"📏 Tamaño del archivo: {os.path.getsize(temp_path)} bytes")
 
         print("🎤 Transcribiendo audio con Whisper...")
-        # ✅ Forzamos fp16=False para que funcione bien en CPU
+        # Intentamos transcribir
         result = whisper_model.transcribe(temp_path, language="es", fp16=False)
         
         os.remove(temp_path)
         
         texto_final = result["text"].strip()
-        print(f"📝 Whisper transcribió: {texto_final}")
+        print(f"📝 Whisper transcribió: '{texto_final}'")
+        
+        if not texto_final:
+            return {"text": "No se detectó voz clara en el audio."}
+            
         return {"text": texto_final}
+        
     except Exception as e:
-        print(f"🚨 Error en Whisper: {str(e)}")
+        # ✅ IMPRIMIMOS EL ERROR COMPLETO EN LOS LOGS
+        import traceback
+        print("🚨 ERROR FATAL EN WHISPER:")
+        traceback.print_exc() 
         raise HTTPException(status_code=500, detail=f"Error en transcripción: {str(e)}")
