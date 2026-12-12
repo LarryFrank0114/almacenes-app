@@ -71,8 +71,11 @@ function getVoicesAsync() {
   });
 }
 
+// frontend/src/lib/jarvis/speech.js (Solo la función speak)
 export async function speak(text) {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  
+  // ✅ Cancelar cualquier voz que esté sonando en este momento
   try { window.speechSynthesis.cancel(); } catch (e) {}
   
   const voices = await getVoicesAsync();
@@ -81,7 +84,7 @@ export async function speak(text) {
   
   if (selectedVoice) utterance.voice = selectedVoice;
   utterance.rate = 1.0;
-  utterance.pitch = 0.85; // Tono más grave tipo JARVIS
+  utterance.pitch = 0.85;
   utterance.volume = 1.0;
   
   window.speechSynthesis.speak(utterance);
