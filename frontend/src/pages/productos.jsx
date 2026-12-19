@@ -9,7 +9,7 @@ import {
   FiSearch, FiFilter, FiX, FiEdit2, FiTrash2, 
   FiChevronLeft, FiChevronRight, FiRefreshCw, FiBox,
   FiEye, FiChevronsLeft, FiChevronsRight, FiPlus,
-  FiArrowUp, FiArrowDown
+  FiArrowUp, FiArrowDown, FiDownload // ✅ NUEVO
 } from 'react-icons/fi';
 import { itemService, warehouseService } from '../services/api';
 
@@ -28,6 +28,7 @@ export default function Productos() {
   const [showActionsModal, setShowActionsModal] = useState(false);
   const [categorias, setCategorias] = useState([]);
   const [isCreating, setIsCreating] = useState(false);
+  const [exporting, setExporting] = useState(false); // ✅ NUEVO
   
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedWarehouse, setSelectedWarehouse] = useState('');
@@ -67,7 +68,7 @@ export default function Productos() {
     }
   }, [router.isReady, router.query.search]);
 
-  // ✅ NUEVO: Leer ?categoria= de la URL (para JARVIS)
+  // ✅ Leer ?categoria= de la URL (para JARVIS)
   useEffect(() => {
     if (router.isReady && router.query.categoria) {
       setSelectedCategory(String(router.query.categoria));
@@ -137,8 +138,51 @@ export default function Productos() {
     setCurrentPage(1);
     setSortField('');
     setSortOrder('asc');
-    // ✅ Limpiamos también la URL para que no queden parámetros colgados
     router.replace('/productos', undefined, { shallow: true });
+  };
+
+  // ✅ NUEVO: Exportar Excel respetando los filtros actuales
+  const exportToExcel = async () => {
+    try {
+      setExporting(true);
+      toast.loading('Generando Excel...', { id: 'excel-prod' });
+
+      const params = { skip: 0, limit: 10000 };
+      if (searchTerm) params.search = searchTerm;
+      if (selectedWarehouse) params.almacen_id = selectedWarehouse;
+      if (selectedCategory) params.categoria = selectedCategory;
+
+      const res = await itemService.getPaginated(params);
+      const allItems = res.data.data || [];
+
+      if (allItems.length === 0) {
+        toast.error('No hay productos para exportar con estos filtros', { id: 'excel-prod' });
+        return;
+      }
+
+      const XLSX = await import('xlsx');
+
+      const rows = allItems.map(item => ({
+        'Código': item.codigo || '',
+        'Producto': item.nombre || '',
+        'Categoría': item.categoria || '',
+        'Stock': item.stock ?? 0,
+        'Unidad': item.unidad_medida || '',
+        'Precio': item.precio ?? 0,
+        'Almacén': item.almacen_nombre || 'N/A',
+      }));
+
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Productos');
+      XLSX.writeFile(wb, `productos_${new Date().toISOString().split('T')[0]}.xlsx`);
+      toast.success(`✅ Exportados ${allItems.length} productos`, { id: 'excel-prod' });
+    } catch (e) {
+      console.error(e);
+      toast.error('❌ Error al exportar', { id: 'excel-prod' });
+    } finally {
+      setExporting(false);
+    }
   };
 
   const handleRowClick = (item) => {
@@ -325,6 +369,20 @@ export default function Productos() {
             Nuevo Producto
           </button>
           
+          <button
+            onClick={exportToExcel}
+            disabled={exporting}
+            className="btn-glass text-white flex items-center gap-2 px-4 py-2 disabled:opacity-50"
+            title="Exportar Excel respetando filtros"
+          >
+            {exporting ? (
+              <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+            ) : (
+              <FiDownload className="w-4 h-4" />
+            )}
+            Excel
+          </button>
+
           <button
             onClick={fetchItems}
             className="btn-glass text-white flex items-center gap-2 px-4 py-2"

@@ -10,7 +10,7 @@ import {
   FiPlus, FiMinus, FiPackage, FiClock, FiTrash2, FiX,
   FiCalendar, FiFileText, FiTruck, FiUser, FiChevronLeft,
   FiChevronRight, FiRefreshCw, FiSearch, FiEye, FiDownload,
-  FiEdit2 // ✅ NUEVO ICONO
+  FiEdit2
 } from 'react-icons/fi';
 
 const PAGE_SIZE = 20;
@@ -19,13 +19,12 @@ export default function Movimientos() {
   const { t } = useTranslation();
   const { isAdmin, user } = useAuth();
 
-  // Estado del formulario
   const [items, setItems] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
-  // Formulario principal
   const [formData, setFormData] = useState({
     tipo: 'entrada',
     fecha: new Date().toISOString().split('T')[0],
@@ -42,7 +41,6 @@ export default function Movimientos() {
     search: '',
   });
 
-  // Filtros
   const [filtros, setFiltros] = useState({
     tipo: '',
     fecha_desde: '',
@@ -50,17 +48,14 @@ export default function Movimientos() {
     search: '',
   });
 
-  // Historial paginado
   const [movimientos, setMovimientos] = useState([]);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
 
-  // Modales
   const [selectedMovimiento, setSelectedMovimiento] = useState(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
   
-  // ✅ NUEVOS ESTADOS PARA EDICIÓN
   const [isEditing, setIsEditing] = useState(false);
   const [editFormData, setEditFormData] = useState(null);
   const [editDetalles, setEditDetalles] = useState([]);
@@ -108,7 +103,7 @@ export default function Movimientos() {
   }, [currentPage, filtros]);
 
   // ============================================
-  // EXPORTAR A EXCEL
+  // EXPORTAR A EXCEL (respetando filtros)
   // ============================================
   const exportToExcel = async () => {
     try {
@@ -123,13 +118,13 @@ export default function Movimientos() {
       const allMovimientos = res.data.data || [];
 
       if (allMovimientos.length === 0) {
-        toast.error('No hay movimientos para exportar', { id: 'excel-toast' });
+        toast.error('No hay movimientos para exportar con estos filtros', { id: 'excel-toast' });
         return;
       }
 
       const rows = [];
       allMovimientos.forEach(mov => {
-        mov.detalles.forEach(det => {
+        (mov.detalles || []).forEach(det => {
           rows.push({
             'ID Movimiento': mov.id,
             'Tipo': mov.tipo === 'entrada' ? 'Entrada' : 'Salida',
@@ -211,12 +206,42 @@ export default function Movimientos() {
   };
 
   // ============================================
-  // EDITAR MOVIMIENTO (NUEVO)
+  // ELIMINAR MOVIMIENTO (NUEVO)
+  // ============================================
+  const handleDeleteMovimiento = async () => {
+    if (!selectedMovimiento) return;
+    if (!isAdmin()) {
+      toast.error('Solo administradores pueden eliminar movimientos');
+      return;
+    }
+    const confirmado = confirm(
+      `¿Eliminar el movimiento #${selectedMovimiento.id}?\n\n` +
+      `Esto revertirá el stock de ${selectedMovimiento.detalles?.length || 0} producto(s) y no se puede deshacer.`
+    );
+    if (!confirmado) return;
+
+    try {
+      setDeleting(true);
+      await movimientoService.delete(selectedMovimiento.id);
+      toast.success('✅ Movimiento eliminado y stock revertido');
+      setShowDetailModal(false);
+      setSelectedMovimiento(null);
+      fetchInitialData();
+      fetchMovimientos();
+    } catch (error) {
+      console.error('Error al eliminar:', error);
+      toast.error(error.response?.data?.detail || '❌ Error al eliminar movimiento');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  // ============================================
+  // EDITAR MOVIMIENTO
   // ============================================
   const handleEditClick = () => {
     if (!selectedMovimiento) return;
     
-    // Cargar datos del movimiento seleccionado en el formulario de edición
     setEditFormData({
       tipo: selectedMovimiento.tipo,
       fecha: selectedMovimiento.fecha,
@@ -231,7 +256,7 @@ export default function Movimientos() {
       item_nombre: d.item_nombre,
       item_codigo: d.item_codigo,
       cantidad: d.cantidad,
-      stock_actual: d.stock_nuevo, // Usamos el stock_nuevo como stock actual de referencia
+      stock_actual: d.stock_nuevo,
       unidad_medida: items.find(i => i.id === d.item_id)?.unidad_medida || 'und'
     })));
 
@@ -258,16 +283,50 @@ export default function Movimientos() {
     setEditCurrentItem({ item_id: '', cantidad: 1, search: '' });
   };
 
+  // ✅ Actualizar cantidad en edición (permite 0 para eliminar)
+  const handleEditDetalleCantidadChange = (item_id, value) => {
+    const val = value === '' ? 0 : parseFloat(value);
+    if (isNaN(val) || val < 0) return;
+    setEditDetalles(editDetalles.map(x =>
+      x.item_id === item_id ? { ...x, cantidad: val } : x
+    ));
+  };
+
   const handleUpdateSubmit = async (e) => {
     e.preventDefault();
-    if (editDetalles.length === 0) return toast.error('Debe haber al menos un producto');
+
+    // ✅ Filtrar detalles con cantidad > 0
+    const detallesActivos = editDetalles.filter(d => Number(d.cantidad) > 0);
+
+    // ✅ Si todos quedaron en 0, ofrecer eliminar el movimiento completo
+    if (detallesActivos.length === 0) {
+      const eliminar = confirm(
+        `Todos los productos quedaron en cantidad 0.\n\n` +
+        `¿Deseas eliminar el movimiento #${selectedMovimiento.id} completo?\n` +
+        `Esto revertirá el stock correspondiente.`
+      );
+      if (eliminar) {
+        await handleDeleteMovimiento();
+      }
+      return;
+    }
+
+    // ✅ Validar stock en salidas (si excede, avisar)
+    if (editFormData.tipo === 'salida') {
+      for (const d of detallesActivos) {
+        const item = items.find(i => i.id === d.item_id);
+        if (item && Number(d.cantidad) > Number(d.stock_actual)) {
+          return toast.error(`Stock insuficiente para "${d.item_nombre}". Disponible: ${d.stock_actual}`);
+        }
+      }
+    }
     
     try {
       setSubmitting(true);
       const payload = {
         ...editFormData,
         usuario_email: user?.email || null,
-        detalles: editDetalles.map(d => ({ item_id: d.item_id, cantidad: d.cantidad })),
+        detalles: detallesActivos.map(d => ({ item_id: d.item_id, cantidad: d.cantidad })),
       };
       
       await movimientoService.update(selectedMovimiento.id, payload);
@@ -447,7 +506,7 @@ export default function Movimientos() {
               <FiClock className="w-5 h-5 text-neon-green" /> Historial ({totalItems})
             </h2>
             <div className="flex gap-2">
-              <button onClick={exportToExcel} className="px-3 py-2 rounded-lg glass text-gray-400 hover:text-white flex items-center gap-1 text-xs" title="Exportar a Excel"><FiDownload className="w-4 h-4" /> Excel</button>
+              <button onClick={exportToExcel} className="px-3 py-2 rounded-lg glass text-gray-400 hover:text-white flex items-center gap-1 text-xs" title="Exportar a Excel (respeta filtros)"><FiDownload className="w-4 h-4" /> Excel</button>
               <button onClick={fetchMovimientos} className="p-2 rounded-lg glass text-gray-400 hover:text-white"><FiRefreshCw className="w-4 h-4" /></button>
             </div>
           </div>
@@ -511,11 +570,19 @@ export default function Movimientos() {
                 <FiEye className="w-5 h-5 text-neon-blue" /> Movimiento #{selectedMovimiento.id}
               </h2>
               <div className="flex gap-2">
-                {/* ✅ BOTÓN DE EDITAR */}
                 {isAdmin() && (
-                  <button onClick={handleEditClick} className="px-3 py-1.5 rounded-lg bg-blue-600/20 text-blue-400 hover:bg-blue-600/40 transition-colors flex items-center gap-1 text-sm">
-                    <FiEdit2 className="w-4 h-4" /> Editar
-                  </button>
+                  <>
+                    <button onClick={handleEditClick} className="px-3 py-1.5 rounded-lg bg-blue-600/20 text-blue-400 hover:bg-blue-600/40 transition-colors flex items-center gap-1 text-sm">
+                      <FiEdit2 className="w-4 h-4" /> Editar
+                    </button>
+                    <button onClick={handleDeleteMovimiento} disabled={deleting} className="px-3 py-1.5 rounded-lg bg-red-600/20 text-red-400 hover:bg-red-600/40 transition-colors flex items-center gap-1 text-sm disabled:opacity-50">
+                      {deleting ? (
+                        <><div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>Eliminando...</>
+                      ) : (
+                        <><FiTrash2 className="w-4 h-4" /> Eliminar</>
+                      )}
+                    </button>
+                  </>
                 )}
                 <button onClick={() => setShowDetailModal(false)} className="p-2 rounded-lg text-gray-400 hover:text-white"><FiX className="w-5 h-5" /></button>
               </div>
@@ -564,7 +631,7 @@ export default function Movimientos() {
         </div>
       )}
 
-      {/* ✅ MODAL DE EDICIÓN (NUEVO) */}
+      {/* MODAL DE EDICIÓN */}
       {isEditing && editFormData && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="glass rounded-2xl w-full max-w-2xl p-6 border border-white/10 max-h-[90vh] overflow-y-auto">
@@ -608,6 +675,9 @@ export default function Movimientos() {
 
               <div className="border-t border-white/10 pt-4">
                 <h3 className="text-sm font-semibold text-white mb-3 flex items-center gap-2"><FiPackage className="w-4 h-4 text-neon-blue" /> Productos ({editDetalles.length})</h3>
+                <p className="text-xs text-gray-500 mb-3">
+                  💡 Si pones <strong>0</strong> en la cantidad, ese producto se eliminará del movimiento al guardar.
+                </p>
                 <div className="relative mb-3">
                   <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
                   <input type="text" placeholder="Buscar producto para agregar..." value={editCurrentItem.search} onChange={(e) => setEditCurrentItem({ ...editCurrentItem, search: e.target.value, item_id: '' })} className="input-glass w-full pl-10 pr-10 text-sm" />
@@ -638,13 +708,17 @@ export default function Movimientos() {
                 {editDetalles.length > 0 && (
                   <div className="space-y-2 max-h-60 overflow-y-auto">
                     {editDetalles.map((d) => (
-                      <div key={d.item_id} className="glass rounded-xl p-3 flex justify-between items-center">
+                      <div key={d.item_id} className={`glass rounded-xl p-3 flex justify-between items-center ${Number(d.cantidad) === 0 ? 'opacity-50 border border-red-500/30' : ''}`}>
                         <div className="flex-1 min-w-0"><p className="text-sm text-white font-medium truncate">{d.item_nombre}</p><p className="text-xs text-gray-400">{d.item_codigo} · Stock actual: {d.stock_actual}</p></div>
                         <div className="flex items-center gap-3">
-                          <input type="number" min="0.01" step="0.01" value={d.cantidad} onChange={(e) => {
-                            const val = parseFloat(e.target.value);
-                            setEditDetalles(editDetalles.map(x => x.item_id === d.item_id ? { ...x, cantidad: val } : x));
-                          }} className={`w-20 input-glass text-sm font-bold text-center ${editFormData.tipo === 'entrada' ? 'text-neon-green' : 'text-neon-pink'}`} />
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={d.cantidad}
+                            onChange={(e) => handleEditDetalleCantidadChange(d.item_id, e.target.value)}
+                            className={`w-20 input-glass text-sm font-bold text-center ${editFormData.tipo === 'entrada' ? 'text-neon-green' : 'text-neon-pink'}`}
+                          />
                           <button type="button" onClick={() => setEditDetalles(editDetalles.filter(x => x.item_id !== d.item_id))} className="p-1.5 rounded-lg text-red-400 hover:bg-red-500/20"><FiTrash2 className="w-4 h-4" /></button>
                         </div>
                       </div>
@@ -652,8 +726,8 @@ export default function Movimientos() {
                   </div>
                 )}
               </div>
-              <button type="submit" disabled={submitting || editDetalles.length === 0} className={`w-full py-3 rounded-xl font-medium text-white flex items-center justify-center gap-2 ${submitting || editDetalles.length === 0 ? 'bg-gray-700 cursor-not-allowed opacity-50' : 'bg-gradient-to-r from-neon-blue/80 to-neon-pink/80 hover:from-neon-blue hover:to-neon-pink'} transition-all`}>
-                {submitting ? <><div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>Actualizando...</> : <><FiRefreshCw className="w-4 h-4" />Guardar Cambios ({editDetalles.length} productos)</>}
+              <button type="submit" disabled={submitting} className={`w-full py-3 rounded-xl font-medium text-white flex items-center justify-center gap-2 ${submitting ? 'bg-gray-700 cursor-not-allowed opacity-50' : 'bg-gradient-to-r from-neon-blue/80 to-neon-pink/80 hover:from-neon-blue hover:to-neon-pink'} transition-all`}>
+                {submitting ? <><div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>Actualizando...</> : <><FiRefreshCw className="w-4 h-4" />Guardar Cambios ({editDetalles.filter(d => Number(d.cantidad) > 0).length} productos)</>}
               </button>
             </form>
           </div>
