@@ -58,44 +58,6 @@ export default function Reportes() {
     fetchData();
   }, []);
 
-  // ✅ NUEVO: Alerta fin de jornada (>= 20h) si es admin y no descargó hoy
-  useEffect(() => {
-    if (!user?.email) return;
-    const ahora = new Date();
-    const hora = ahora.getHours();
-    const key = `kardex_descargado_${ahora.toISOString().split('T')[0]}`;
-    const yaDescargo = localStorage.getItem(key) === '1';
-    const esAdmin = user.role === 'admin';
-
-    if (hora >= 20 && !yaDescargo && esAdmin) {
-      setTimeout(() => {
-        toast((t) => (
-          <div className="space-y-2">
-            <p className="text-white font-semibold">🌙 Fin de jornada</p>
-            <p className="text-sm text-gray-300">¿Descargamos el Kardex del día?</p>
-            <div className="flex gap-2">
-              <button
-                onClick={() => {
-                  descargarKardex();
-                  localStorage.setItem(key, '1');
-                  toast.dismiss(t.id);
-                }}
-                className="px-3 py-1.5 rounded-lg bg-neon-blue/30 text-white text-sm"
-              >
-                Descargar
-              </button>
-              <button
-                onClick={() => toast.dismiss(t.id)}
-                className="px-3 py-1.5 rounded-lg bg-white/10 text-gray-300 text-sm"
-              >
-                Ahora no
-              </button>
-            </div>
-          </div>
-        ), { duration: 15000, position: 'bottom-right' });
-      }, 1500);
-    }
-  }, [user?.email]);
 
   const fetchData = async () => {
     try {

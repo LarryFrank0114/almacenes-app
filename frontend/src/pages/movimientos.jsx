@@ -35,9 +35,10 @@ export default function Movimientos() {
   });
 
   const [detalles, setDetalles] = useState([]);
+  // ✅ Cantidad vacía por defecto
   const [currentItem, setCurrentItem] = useState({
     item_id: '',
-    cantidad: 1,
+    cantidad: '',
     search: '',
   });
 
@@ -59,7 +60,8 @@ export default function Movimientos() {
   const [isEditing, setIsEditing] = useState(false);
   const [editFormData, setEditFormData] = useState(null);
   const [editDetalles, setEditDetalles] = useState([]);
-  const [editCurrentItem, setEditCurrentItem] = useState({ item_id: '', cantidad: 1, search: '' });
+  // ✅ Cantidad vacía por defecto en edición
+  const [editCurrentItem, setEditCurrentItem] = useState({ item_id: '', cantidad: '', search: '' });
 
   useEffect(() => {
     fetchInitialData();
@@ -103,7 +105,7 @@ export default function Movimientos() {
   }, [currentPage, filtros]);
 
   // ============================================
-  // EXPORTAR A EXCEL (respetando filtros)
+  // EXPORTAR A EXCEL
   // ============================================
   const exportToExcel = async () => {
     try {
@@ -118,7 +120,7 @@ export default function Movimientos() {
       const allMovimientos = res.data.data || [];
 
       if (allMovimientos.length === 0) {
-        toast.error('No hay movimientos para exportar con estos filtros', { id: 'excel-toast' });
+        toast.error('No hay movimientos para exportar', { id: 'excel-toast' });
         return;
       }
 
@@ -158,13 +160,13 @@ export default function Movimientos() {
   // ============================================
   const handleAddDetalle = () => {
     if (!currentItem.item_id) return toast.error('Selecciona un producto');
-    if (!currentItem.cantidad || currentItem.cantidad <= 0) return toast.error('Cantidad inválida');
+    if (!currentItem.cantidad || Number(currentItem.cantidad) <= 0) return toast.error('Cantidad inválida');
     if (detalles.some(d => d.item_id === parseInt(currentItem.item_id))) return toast.error('Producto ya agregado');
 
     const item = items.find(i => i.id === parseInt(currentItem.item_id));
     if (!item) return;
 
-    if (formData.tipo === 'salida' && item.stock < currentItem.cantidad) {
+    if (formData.tipo === 'salida' && item.stock < Number(currentItem.cantidad)) {
       return toast.error(`Stock insuficiente. Disponible: ${item.stock}`);
     }
 
@@ -176,7 +178,8 @@ export default function Movimientos() {
       stock_actual: item.stock,
       unidad_medida: item.unidad_medida || 'und'
     }]);
-    setCurrentItem({ item_id: '', cantidad: 1, search: '' });
+    // ✅ Limpiar con cantidad vacía
+    setCurrentItem({ item_id: '', cantidad: '', search: '' });
   };
 
   const handleSubmit = async (e) => {
@@ -206,7 +209,7 @@ export default function Movimientos() {
   };
 
   // ============================================
-  // ELIMINAR MOVIMIENTO (NUEVO)
+  // ELIMINAR MOVIMIENTO
   // ============================================
   const handleDeleteMovimiento = async () => {
     if (!selectedMovimiento) return;
@@ -266,7 +269,7 @@ export default function Movimientos() {
 
   const handleAddEditDetalle = () => {
     if (!editCurrentItem.item_id) return toast.error('Selecciona un producto');
-    if (!editCurrentItem.cantidad || editCurrentItem.cantidad <= 0) return toast.error('Cantidad inválida');
+    if (!editCurrentItem.cantidad || Number(editCurrentItem.cantidad) <= 0) return toast.error('Cantidad inválida');
     if (editDetalles.some(d => d.item_id === parseInt(editCurrentItem.item_id))) return toast.error('Producto ya agregado');
 
     const item = items.find(i => i.id === parseInt(editCurrentItem.item_id));
@@ -280,10 +283,10 @@ export default function Movimientos() {
       stock_actual: item.stock,
       unidad_medida: item.unidad_medida || 'und'
     }]);
-    setEditCurrentItem({ item_id: '', cantidad: 1, search: '' });
+    // ✅ Limpiar con cantidad vacía
+    setEditCurrentItem({ item_id: '', cantidad: '', search: '' });
   };
 
-  // ✅ Actualizar cantidad en edición (permite 0 para eliminar)
   const handleEditDetalleCantidadChange = (item_id, value) => {
     const val = value === '' ? 0 : parseFloat(value);
     if (isNaN(val) || val < 0) return;
@@ -295,10 +298,8 @@ export default function Movimientos() {
   const handleUpdateSubmit = async (e) => {
     e.preventDefault();
 
-    // ✅ Filtrar detalles con cantidad > 0
     const detallesActivos = editDetalles.filter(d => Number(d.cantidad) > 0);
 
-    // ✅ Si todos quedaron en 0, ofrecer eliminar el movimiento completo
     if (detallesActivos.length === 0) {
       const eliminar = confirm(
         `Todos los productos quedaron en cantidad 0.\n\n` +
@@ -311,7 +312,6 @@ export default function Movimientos() {
       return;
     }
 
-    // ✅ Validar stock en salidas (si excede, avisar)
     if (editFormData.tipo === 'salida') {
       for (const d of detallesActivos) {
         const item = items.find(i => i.id === d.item_id);
@@ -471,7 +471,16 @@ export default function Movimientos() {
                 </div>
               )}
               <div className="grid grid-cols-12 gap-2 mb-3">
-                <input type="number" min="0.01" step="0.01" value={currentItem.cantidad} onChange={(e) => setCurrentItem({ ...currentItem, cantidad: e.target.value })} className="input-glass col-span-8 text-sm" placeholder="Cantidad" disabled={!currentItem.item_id} />
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={currentItem.cantidad}
+                  onChange={(e) => setCurrentItem({ ...currentItem, cantidad: e.target.value })}
+                  className="input-glass col-span-8 text-sm"
+                  placeholder="Cantidad"
+                  disabled={!currentItem.item_id}
+                />
                 <button type="button" onClick={handleAddDetalle} disabled={!currentItem.item_id} className={`col-span-4 rounded-xl flex items-center justify-center gap-1 font-medium transition-all text-sm ${currentItem.item_id ? 'btn-neon text-white' : 'bg-gray-700/50 text-gray-500 cursor-not-allowed'}`}>
                   <FiPlus className="w-4 h-4" /> Agregar
                 </button>
@@ -506,7 +515,7 @@ export default function Movimientos() {
               <FiClock className="w-5 h-5 text-neon-green" /> Historial ({totalItems})
             </h2>
             <div className="flex gap-2">
-              <button onClick={exportToExcel} className="px-3 py-2 rounded-lg glass text-gray-400 hover:text-white flex items-center gap-1 text-xs" title="Exportar a Excel (respeta filtros)"><FiDownload className="w-4 h-4" /> Excel</button>
+              <button onClick={exportToExcel} className="px-3 py-2 rounded-lg glass text-gray-400 hover:text-white flex items-center gap-1 text-xs" title="Exportar a Excel"><FiDownload className="w-4 h-4" /> Excel</button>
               <button onClick={fetchMovimientos} className="p-2 rounded-lg glass text-gray-400 hover:text-white"><FiRefreshCw className="w-4 h-4" /></button>
             </div>
           </div>
@@ -702,7 +711,16 @@ export default function Movimientos() {
                   </div>
                 )}
                 <div className="grid grid-cols-12 gap-2 mb-3">
-                  <input type="number" min="0.01" step="0.01" value={editCurrentItem.cantidad} onChange={(e) => setEditCurrentItem({ ...editCurrentItem, cantidad: e.target.value })} className="input-glass col-span-8 text-sm" placeholder="Cantidad" disabled={!editCurrentItem.item_id} />
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={editCurrentItem.cantidad}
+                    onChange={(e) => setEditCurrentItem({ ...editCurrentItem, cantidad: e.target.value })}
+                    className="input-glass col-span-8 text-sm"
+                    placeholder="Cantidad"
+                    disabled={!editCurrentItem.item_id}
+                  />
                   <button type="button" onClick={handleAddEditDetalle} disabled={!editCurrentItem.item_id} className={`col-span-4 rounded-xl flex items-center justify-center gap-1 font-medium transition-all text-sm ${editCurrentItem.item_id ? 'btn-neon text-white' : 'bg-gray-700/50 text-gray-500 cursor-not-allowed'}`}><FiPlus className="w-4 h-4" /> Agregar</button>
                 </div>
                 {editDetalles.length > 0 && (
