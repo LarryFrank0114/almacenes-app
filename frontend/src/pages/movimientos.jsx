@@ -15,6 +15,15 @@ import {
 
 const PAGE_SIZE = 20;
 
+// ✅ Helper: fecha local en formato YYYY-MM-DD (evita desfase UTC)
+const getLocalDate = () => {
+  const d = new Date();
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 export default function Movimientos() {
   const { t } = useTranslation();
   const { isAdmin, user } = useAuth();
@@ -27,7 +36,7 @@ export default function Movimientos() {
 
   const [formData, setFormData] = useState({
     tipo: 'entrada',
-    fecha: new Date().toISOString().split('T')[0],
+    fecha: getLocalDate(), // ✅ fecha local
     numero_documento: '',
     proveedor: '',
     destino: '',
@@ -35,7 +44,6 @@ export default function Movimientos() {
   });
 
   const [detalles, setDetalles] = useState([]);
-  // ✅ Cantidad vacía por defecto
   const [currentItem, setCurrentItem] = useState({
     item_id: '',
     cantidad: '',
@@ -60,7 +68,6 @@ export default function Movimientos() {
   const [isEditing, setIsEditing] = useState(false);
   const [editFormData, setEditFormData] = useState(null);
   const [editDetalles, setEditDetalles] = useState([]);
-  // ✅ Cantidad vacía por defecto en edición
   const [editCurrentItem, setEditCurrentItem] = useState({ item_id: '', cantidad: '', search: '' });
 
   useEffect(() => {
@@ -148,7 +155,7 @@ export default function Movimientos() {
       const ws = XLSX.utils.json_to_sheet(rows);
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Movimientos');
-      XLSX.writeFile(wb, `movimientos_${new Date().toISOString().split('T')[0]}.xlsx`);
+      XLSX.writeFile(wb, `movimientos_${getLocalDate()}.xlsx`); // ✅ fecha local
       toast.success(`✅ Excel generado con ${allMovimientos.length} movimientos`, { id: 'excel-toast' });
     } catch (error) {
       toast.error('❌ Error al generar Excel', { id: 'excel-toast' });
@@ -178,7 +185,6 @@ export default function Movimientos() {
       stock_actual: item.stock,
       unidad_medida: item.unidad_medida || 'und'
     }]);
-    // ✅ Limpiar con cantidad vacía
     setCurrentItem({ item_id: '', cantidad: '', search: '' });
   };
 
@@ -197,7 +203,8 @@ export default function Movimientos() {
       };
       await movimientoService.create(payload);
       toast.success('✅ Movimiento registrado');
-      setFormData({ tipo: 'entrada', fecha: new Date().toISOString().split('T')[0], numero_documento: '', proveedor: '', destino: '', observacion: '' });
+      // ✅ Reset con fecha local
+      setFormData({ tipo: 'entrada', fecha: getLocalDate(), numero_documento: '', proveedor: '', destino: '', observacion: '' });
       setDetalles([]);
       fetchInitialData();
       fetchMovimientos();
@@ -283,7 +290,6 @@ export default function Movimientos() {
       stock_actual: item.stock,
       unidad_medida: item.unidad_medida || 'und'
     }]);
-    // ✅ Limpiar con cantidad vacía
     setEditCurrentItem({ item_id: '', cantidad: '', search: '' });
   };
 
