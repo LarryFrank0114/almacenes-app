@@ -15,7 +15,7 @@ import {
 
 const PAGE_SIZE = 20;
 
-// ✅ Helper: fecha local en formato YYYY-MM-DD (evita desfase UTC)
+// ✅ Helper: fecha local en formato YYYY-MM-DD
 const getLocalDate = () => {
   const d = new Date();
   const year = d.getFullYear();
@@ -36,7 +36,7 @@ export default function Movimientos() {
 
   const [formData, setFormData] = useState({
     tipo: 'entrada',
-    fecha: getLocalDate(), // ✅ fecha local
+    fecha: getLocalDate(),
     numero_documento: '',
     proveedor: '',
     destino: '',
@@ -64,7 +64,7 @@ export default function Movimientos() {
 
   const [selectedMovimiento, setSelectedMovimiento] = useState(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
-  
+
   const [isEditing, setIsEditing] = useState(false);
   const [editFormData, setEditFormData] = useState(null);
   const [editDetalles, setEditDetalles] = useState([]);
@@ -155,7 +155,7 @@ export default function Movimientos() {
       const ws = XLSX.utils.json_to_sheet(rows);
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Movimientos');
-      XLSX.writeFile(wb, `movimientos_${getLocalDate()}.xlsx`); // ✅ fecha local
+      XLSX.writeFile(wb, `movimientos_${getLocalDate()}.xlsx`);
       toast.success(`✅ Excel generado con ${allMovimientos.length} movimientos`, { id: 'excel-toast' });
     } catch (error) {
       toast.error('❌ Error al generar Excel', { id: 'excel-toast' });
@@ -203,7 +203,6 @@ export default function Movimientos() {
       };
       await movimientoService.create(payload);
       toast.success('✅ Movimiento registrado');
-      // ✅ Reset con fecha local
       setFormData({ tipo: 'entrada', fecha: getLocalDate(), numero_documento: '', proveedor: '', destino: '', observacion: '' });
       setDetalles([]);
       fetchInitialData();
@@ -251,7 +250,7 @@ export default function Movimientos() {
   // ============================================
   const handleEditClick = () => {
     if (!selectedMovimiento) return;
-    
+
     setEditFormData({
       tipo: selectedMovimiento.tipo,
       fecha: selectedMovimiento.fecha,
@@ -318,26 +317,43 @@ export default function Movimientos() {
       return;
     }
 
-    if (editFormData.tipo === 'salida') {
+    // ✅ Detectar si los detalles cambiaron realmente
+    const detallesOriginales = selectedMovimiento.detalles || [];
+    const detallesCambiaron =
+      detallesActivos.length !== detallesOriginales.length ||
+      detallesActivos.some(d => {
+        const orig = detallesOriginales.find(o => o.item_id === d.item_id);
+        return !orig || Number(orig.cantidad) !== Number(d.cantidad);
+      });
+
+    // ✅ Validar stock solo si los detalles cambiaron
+    if (detallesCambiaron && editFormData.tipo === 'salida') {
       for (const d of detallesActivos) {
         const item = items.find(i => i.id === d.item_id);
-        if (item && Number(d.cantidad) > Number(d.stock_actual)) {
-          return toast.error(`Stock insuficiente para "${d.item_nombre}". Disponible: ${d.stock_actual}`);
+        const origDetalle = detallesOriginales.find(o => o.item_id === d.item_id);
+        const stockDisponible = origDetalle
+          ? Number(item.stock) + Number(origDetalle.cantidad)
+          : Number(item.stock);
+        if (item && Number(d.cantidad) > stockDisponible) {
+          return toast.error(`Stock insuficiente para "${d.item_nombre}". Disponible: ${stockDisponible}`);
         }
       }
     }
-    
+
     try {
       setSubmitting(true);
       const payload = {
         ...editFormData,
         usuario_email: user?.email || null,
-        detalles: detallesActivos.map(d => ({ item_id: d.item_id, cantidad: d.cantidad })),
+        // ✅ Solo enviar detalles si cambiaron
+        ...(detallesCambiaron && {
+          detalles: detallesActivos.map(d => ({ item_id: d.item_id, cantidad: d.cantidad })),
+        }),
       };
-      
+
       await movimientoService.update(selectedMovimiento.id, payload);
       toast.success('✅ Movimiento actualizado correctamente');
-      
+
       setIsEditing(false);
       setSelectedMovimiento(null);
       fetchInitialData();
