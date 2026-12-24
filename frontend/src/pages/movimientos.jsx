@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { itemService, warehouseService, movimientoService } from '../services/api';
+import { itemService, warehouseService, movimientoService, cuadrillaService } from '../services/api';
 import { useAuth } from '../hooks/useAuth';
 import toast from 'react-hot-toast';
 import * as XLSX from 'xlsx';
@@ -24,6 +24,158 @@ const getLocalDate = () => {
   return `${year}-${month}-${day}`;
 };
 
+// ============================================
+// ✅ NUEVO: COMPONENTE AUTOCOMPLETE REUTILIZABLE
+// ============================================
+function AutocompleteInput({
+  value,
+  onChange,
+  onSelect,
+  fetchSuggestions,
+  placeholder,
+  icon: Icon,
+  label,
+  required = false,
+  disabled = false,
+  helpText = null,
+}) {
+  const [suggestions, setSuggestions] = useState([]);
+  const [showList, setShowList] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [highlightIdx, setHighlightIdx] = useState(-1);
+  const wrapperRef = useRef(null);
+  const debounceRef = useRef(null);
+
+  // Cerrar al hacer click fuera
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(e.target)) {
+        setShowList(false);
+        setHighlightIdx(-1);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Debounce de búsqueda
+  const handleInputChange = (val) => {
+    onChange(val);
+    setHighlightIdx(-1);
+
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+
+    if (!val || val.trim().length < 1) {
+      setSuggestions([]);
+      setShowList(false);
+      return;
+    }
+
+    debounceRef.current = setTimeout(async () => {
+      try {
+        setLoading(true);
+        const items = await fetchSuggestions(val.trim());
+        setSuggestions(items || []);
+        setShowList(true);
+      } catch (e) {
+        console.error('Error autocomplete:', e);
+        setSuggestions([]);
+      } finally {
+        setLoading(false);
+      }
+    }, 250);
+  };
+
+  const handleSelect = (item) => {
+    onChange(item.valor);
+    if (onSelect) onSelect(item);
+    setShowList(false);
+    setSuggestions([]);
+    setHighlightIdx(-1);
+  };
+
+  const handleKeyDown = (e) => {
+    if (!showList || suggestions.length === 0) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlightIdx(prev => (prev + 1) % suggestions.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlightIdx(prev => (prev - 1 + suggestions.length) % suggestions.length);
+    } else if (e.key === 'Enter' && highlightIdx >= 0) {
+      e.preventDefault();
+      handleSelect(suggestions[highlightIdx]);
+    } else if (e.key === 'Escape') {
+      setShowList(false);
+      setHighlightIdx(-1);
+    }
+  };
+
+  return (
+    <div ref={wrapperRef} className="relative">
+      {label && (
+        <label className="block text-xs text-gray-400 mb-1 flex items-center gap-1">
+          {Icon && <Icon className="w-3 h-3" />} {label}
+          {required && <span className="text-neon-pink">*</span>}
+        </label>
+      )}
+      <div className="relative">
+        <input
+          type="text"
+          value={value}
+          onChange={(e) => handleInputChange(e.target.value)}
+          onKeyDown={handleKeyDown}
+          onFocus={() => { if (suggestions.length > 0) setShowList(true); }}
+          placeholder={placeholder}
+          className="input-glass w-full"
+          required={required}
+          disabled={disabled}
+          autoComplete="off"
+        />
+        {loading && (
+          <div className="absolute right-3 top-1/2 -translate-y-1/2">
+            <div className="w-3.5 h-3.5 border-2 border-neon-blue border-t-transparent rounded-full animate-spin"></div>
+          </div>
+        )}
+      </div>
+
+      {showList && suggestions.length > 0 && (
+        <div className="absolute z-50 w-full mt-1 glass rounded-xl border border-white/10 max-h-56 overflow-y-auto shadow-2xl">
+          {suggestions.map((s, idx) => (
+            <button
+              key={`${s.valor}-${idx}`}
+              type="button"
+              onMouseDown={(e) => { e.preventDefault(); handleSelect(s); }}
+              onMouseEnter={() => setHighlightIdx(idx)}
+              className={`w-full text-left px-3 py-2 border-b border-white/5 last:border-b-0 transition-colors ${
+                idx === highlightIdx ? 'bg-neon-blue/20' : 'hover:bg-white/10'
+              }`}
+            >
+              <p className="text-sm text-white font-medium truncate">{s.valor}</p>
+              {(s.supervisor || s.categoria_red) && (
+                <p className="text-[10px] text-gray-400 truncate">
+                  {s.categoria_red && <span className="text-neon-blue">{s.categoria_red}</span>}
+                  {s.categoria_red && s.supervisor && ' · '}
+                  {s.supervisor && <span>Sup: {s.supervisor}</span>}
+                  {s.codigo_frente && <span> · {s.codigo_frente}</span>}
+                </p>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {helpText && (
+        <p className="text-[10px] text-gray-500 mt-1">{helpText}</p>
+      )}
+    </div>
+  );
+}
+
+// ============================================
+// COMPONENTE PRINCIPAL
+// ============================================
 export default function Movimientos() {
   const { t } = useTranslation();
   const { isAdmin, user } = useAuth();
@@ -40,7 +192,7 @@ export default function Movimientos() {
     numero_documento: '',
     proveedor: '',
     destino: '',
-    supervisor: '',          // ✅ NUEVO
+    supervisor: '',
     observacion: '',
   });
 
@@ -113,9 +265,50 @@ export default function Movimientos() {
   }, [currentPage, filtros]);
 
   // ============================================
-  // ✅ LISTA DE SUPERVISORES ÚNICOS (para autocomplete)
+  // ✅ FETCHERS PARA AUTOCOMPLETE (desde catálogo de cuadrillas)
   // ============================================
-  const supervisoresUnicos = useMemo(() => {
+  const fetchCapataces = useCallback(async (q) => {
+    try {
+      const res = await cuadrillaService.autocomplete({ q, campo: 'capataz', limit: 20 });
+      return res.data.items || [];
+    } catch (e) {
+      console.error('Error fetch capataces:', e);
+      return [];
+    }
+  }, []);
+
+  const fetchSupervisores = useCallback(async (q) => {
+    try {
+      const res = await cuadrillaService.autocomplete({ q, campo: 'supervisor', limit: 20 });
+      return res.data.items || [];
+    } catch (e) {
+      console.error('Error fetch supervisores:', e);
+      return [];
+    }
+  }, []);
+
+  // ============================================
+  // ✅ AUTO-RELLENO: al elegir capataz, sugiere su supervisor
+  // ============================================
+  const handleCapatazSelect = (item) => {
+    // Si el supervisor está vacío y la cuadrilla tiene uno asignado, lo autocompleta
+    if (item?.supervisor && !formData.supervisor?.trim()) {
+      setFormData(prev => ({ ...prev, supervisor: item.supervisor }));
+      toast.success(`Supervisor autocompletado: ${item.supervisor}`, { duration: 2000 });
+    }
+  };
+
+  const handleEditCapatazSelect = (item) => {
+    if (item?.supervisor && !editFormData?.supervisor?.trim()) {
+      setEditFormData(prev => ({ ...prev, supervisor: item.supervisor }));
+      toast.success(`Supervisor autocompletado: ${item.supervisor}`, { duration: 2000 });
+    }
+  };
+
+  // ============================================
+  // ✅ LISTA DE SUPERVISORES ÚNICOS (histórico, como fallback)
+  // ============================================
+  const supervisoresHistoricos = useMemo(() => {
     const set = new Set();
     movimientos.forEach(m => {
       if (m.supervisor && m.supervisor.trim()) set.add(m.supervisor.trim());
@@ -153,7 +346,7 @@ export default function Movimientos() {
             'N° Documento': mov.numero_documento || '—',
             'Proveedor': mov.proveedor || '—',
             'Destino (Capataz)': mov.destino || '—',
-            'Supervisor (Jefe de Frente)': mov.supervisor || '—',   // ✅ NUEVO
+            'Supervisor (Jefe de Frente)': mov.supervisor || '—',
             'Observación': mov.observacion || '—',
             'Usuario': mov.usuario_email || '—',
             'Código Producto': det.item_codigo || '—',
@@ -205,13 +398,16 @@ export default function Movimientos() {
     e.preventDefault();
     if (!isAdmin()) return toast.error('Solo administradores');
     if (detalles.length === 0) return toast.error('Agrega al menos un producto');
-    if (formData.tipo === 'salida' && !formData.destino) return toast.error('Destino (Capataz) obligatorio');
+    if (formData.tipo === 'salida' && !formData.destino?.trim()) {
+      return toast.error('Destino (Capataz) obligatorio');
+    }
 
     try {
       setSubmitting(true);
       const payload = {
         ...formData,
-        supervisor: formData.supervisor?.trim() || null,   // ✅ NUEVO
+        destino: formData.destino?.trim() || null,
+        supervisor: formData.supervisor?.trim() || null,
         usuario_email: user?.email || null,
         detalles: detalles.map(d => ({ item_id: d.item_id, cantidad: d.cantidad })),
       };
@@ -279,7 +475,7 @@ export default function Movimientos() {
       numero_documento: selectedMovimiento.numero_documento || '',
       proveedor: selectedMovimiento.proveedor || '',
       destino: selectedMovimiento.destino || '',
-      supervisor: selectedMovimiento.supervisor || '',   // ✅ NUEVO
+      supervisor: selectedMovimiento.supervisor || '',
       observacion: selectedMovimiento.observacion || '',
     });
 
@@ -340,7 +536,6 @@ export default function Movimientos() {
       return;
     }
 
-    // ✅ Detectar si los detalles cambiaron realmente
     const detallesOriginales = selectedMovimiento.detalles || [];
     const detallesCambiaron =
       detallesActivos.length !== detallesOriginales.length ||
@@ -349,7 +544,6 @@ export default function Movimientos() {
         return !orig || Number(orig.cantidad) !== Number(d.cantidad);
       });
 
-    // ✅ Validar stock solo si los detalles cambiaron
     if (detallesCambiaron && editFormData.tipo === 'salida') {
       for (const d of detallesActivos) {
         const item = items.find(i => i.id === d.item_id);
@@ -367,9 +561,9 @@ export default function Movimientos() {
       setSubmitting(true);
       const payload = {
         ...editFormData,
-        supervisor: editFormData.supervisor?.trim() || null,   // ✅ NUEVO
+        destino: editFormData.destino?.trim() || null,
+        supervisor: editFormData.supervisor?.trim() || null,
         usuario_email: user?.email || null,
-        // ✅ Solo enviar detalles si cambiaron
         ...(detallesCambiaron && {
           detalles: detallesActivos.map(d => ({ item_id: d.item_id, cantidad: d.cantidad })),
         }),
@@ -473,27 +667,29 @@ export default function Movimientos() {
             )}
             {formData.tipo === 'salida' && (
               <>
-                <div>
-                  <label className="block text-xs text-gray-400 mb-1 flex items-center gap-1"><FiTruck className="w-3 h-3" /> Destino (Capataz) *</label>
-                  <input type="text" placeholder="Nombre del Capataz" value={formData.destino} onChange={(e) => setFormData({ ...formData, destino: e.target.value })} className="input-glass w-full" required />
-                </div>
-                <div>
-                  <label className="block text-xs text-gray-400 mb-1 flex items-center gap-1"><FiShield className="w-3 h-3" /> Supervisor (Jefe de Frente)</label>
-                  <input
-                    type="text"
-                    list="supervisores-list"
-                    placeholder="Nombre del Jefe de Frente"
-                    value={formData.supervisor}
-                    onChange={(e) => setFormData({ ...formData, supervisor: e.target.value })}
-                    className="input-glass w-full"
-                  />
-                  <datalist id="supervisores-list">
-                    {supervisoresUnicos.map((s, i) => <option key={i} value={s} />)}
-                  </datalist>
-                  <p className="text-[10px] text-gray-500 mt-1">
-                    💡 Se autocompleta con supervisores ya usados. Puedes escribir uno nuevo.
-                  </p>
-                </div>
+                {/* ✅ AUTOCOMPLETE CAPATAZ (destino) */}
+                <AutocompleteInput
+                  value={formData.destino}
+                  onChange={(val) => setFormData({ ...formData, destino: val })}
+                  onSelect={handleCapatazSelect}
+                  fetchSuggestions={fetchCapataces}
+                  placeholder="Nombre del Capataz"
+                  icon={FiTruck}
+                  label="Destino (Capataz)"
+                  required
+                  helpText="💡 Sugerencias desde el catálogo de cuadrillas. Al elegir, se autocompleta el supervisor."
+                />
+
+                {/* ✅ AUTOCOMPLETE SUPERVISOR */}
+                <AutocompleteInput
+                  value={formData.supervisor}
+                  onChange={(val) => setFormData({ ...formData, supervisor: val })}
+                  fetchSuggestions={fetchSupervisores}
+                  placeholder="Nombre del Jefe de Frente"
+                  icon={FiShield}
+                  label="Supervisor (Jefe de Frente)"
+                  helpText="💡 Sugerencias desde el catálogo de cuadrillas."
+                />
               </>
             )}
             <div>
@@ -742,23 +938,27 @@ export default function Movimientos() {
               )}
               {editFormData.tipo === 'salida' && (
                 <>
-                  <div>
-                    <label className="block text-xs text-gray-400 mb-1 flex items-center gap-1"><FiTruck className="w-3 h-3" /> Destino (Capataz) *</label>
-                    <input type="text" value={editFormData.destino} onChange={(e) => setEditFormData({ ...editFormData, destino: e.target.value })} className="input-glass w-full" required />
-                  </div>
-                  <div>
-                    <label className="block text-xs text-gray-400 mb-1 flex items-center gap-1"><FiShield className="w-3 h-3" /> Supervisor (Jefe de Frente)</label>
-                    <input
-                      type="text"
-                      list="supervisores-edit-list"
-                      value={editFormData.supervisor}
-                      onChange={(e) => setEditFormData({ ...editFormData, supervisor: e.target.value })}
-                      className="input-glass w-full"
-                    />
-                    <datalist id="supervisores-edit-list">
-                      {supervisoresUnicos.map((s, i) => <option key={i} value={s} />)}
-                    </datalist>
-                  </div>
+                  {/* ✅ AUTOCOMPLETE CAPATAZ (edición) */}
+                  <AutocompleteInput
+                    value={editFormData.destino}
+                    onChange={(val) => setEditFormData({ ...editFormData, destino: val })}
+                    onSelect={handleEditCapatazSelect}
+                    fetchSuggestions={fetchCapataces}
+                    placeholder="Nombre del Capataz"
+                    icon={FiTruck}
+                    label="Destino (Capataz)"
+                    required
+                  />
+
+                  {/* ✅ AUTOCOMPLETE SUPERVISOR (edición) */}
+                  <AutocompleteInput
+                    value={editFormData.supervisor}
+                    onChange={(val) => setEditFormData({ ...editFormData, supervisor: val })}
+                    fetchSuggestions={fetchSupervisores}
+                    placeholder="Nombre del Jefe de Frente"
+                    icon={FiShield}
+                    label="Supervisor (Jefe de Frente)"
+                  />
                 </>
               )}
               <div>
