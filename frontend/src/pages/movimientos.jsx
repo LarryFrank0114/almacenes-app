@@ -25,7 +25,7 @@ const getLocalDate = () => {
 };
 
 // ============================================
-// ✅ NUEVO: COMPONENTE AUTOCOMPLETE REUTILIZABLE
+// ✅ COMPONENTE AUTOCOMPLETE REUTILIZABLE
 // ============================================
 function AutocompleteInput({
   value,
@@ -265,33 +265,95 @@ export default function Movimientos() {
   }, [currentPage, filtros]);
 
   // ============================================
-  // ✅ FETCHERS PARA AUTOCOMPLETE (desde catálogo de cuadrillas)
+  // ✅ LISTAS HISTÓRICAS (fallback)
+  // ============================================
+  const supervisoresHistoricos = useMemo(() => {
+    const set = new Set();
+    movimientos.forEach(m => {
+      if (m.supervisor && m.supervisor.trim()) set.add(m.supervisor.trim());
+    });
+    return Array.from(set).sort();
+  }, [movimientos]);
+
+  const capatacesHistoricos = useMemo(() => {
+    const set = new Set();
+    movimientos.forEach(m => {
+      if (m.destino && m.destino.trim()) set.add(m.destino.trim());
+    });
+    return Array.from(set).sort();
+  }, [movimientos]);
+
+  // ============================================
+  // ✅ FETCHERS PARA AUTOCOMPLETE (Catálogo + Historial)
   // ============================================
   const fetchCapataces = useCallback(async (q) => {
+    const query = (q || '').trim().toLowerCase();
+    const results = [];
+    const seen = new Set();
+
+    // 1) Catálogo de cuadrillas
     try {
       const res = await cuadrillaService.autocomplete({ q, campo: 'capataz', limit: 20 });
-      return res.data.items || [];
+      (res.data?.items || []).forEach(it => {
+        const key = (it.valor || '').toLowerCase();
+        if (key && !seen.has(key)) {
+          seen.add(key);
+          results.push(it);
+        }
+      });
     } catch (e) {
-      console.error('Error fetch capataces:', e);
-      return [];
+      console.warn('Catálogo de cuadrillas no disponible, usando historial:', e?.response?.status);
     }
-  }, []);
+
+    // 2) Fallback: historial de movimientos
+    capatacesHistoricos.forEach(cap => {
+      const key = cap.toLowerCase();
+      if (seen.has(key)) return;
+      if (!query || key.includes(query)) {
+        seen.add(key);
+        results.push({ valor: cap, supervisor: null, categoria_red: null, codigo_frente: null });
+      }
+    });
+
+    return results.slice(0, 20);
+  }, [capatacesHistoricos]);
 
   const fetchSupervisores = useCallback(async (q) => {
+    const query = (q || '').trim().toLowerCase();
+    const results = [];
+    const seen = new Set();
+
+    // 1) Catálogo de cuadrillas
     try {
       const res = await cuadrillaService.autocomplete({ q, campo: 'supervisor', limit: 20 });
-      return res.data.items || [];
+      (res.data?.items || []).forEach(it => {
+        const key = (it.valor || '').toLowerCase();
+        if (key && !seen.has(key)) {
+          seen.add(key);
+          results.push(it);
+        }
+      });
     } catch (e) {
-      console.error('Error fetch supervisores:', e);
-      return [];
+      console.warn('Catálogo de cuadrillas no disponible, usando historial:', e?.response?.status);
     }
-  }, []);
+
+    // 2) Fallback: historial de movimientos
+    supervisoresHistoricos.forEach(sup => {
+      const key = sup.toLowerCase();
+      if (seen.has(key)) return;
+      if (!query || key.includes(query)) {
+        seen.add(key);
+        results.push({ valor: sup, supervisor: null, categoria_red: null, codigo_frente: null });
+      }
+    });
+
+    return results.slice(0, 20);
+  }, [supervisoresHistoricos]);
 
   // ============================================
   // ✅ AUTO-RELLENO: al elegir capataz, sugiere su supervisor
   // ============================================
   const handleCapatazSelect = (item) => {
-    // Si el supervisor está vacío y la cuadrilla tiene uno asignado, lo autocompleta
     if (item?.supervisor && !formData.supervisor?.trim()) {
       setFormData(prev => ({ ...prev, supervisor: item.supervisor }));
       toast.success(`Supervisor autocompletado: ${item.supervisor}`, { duration: 2000 });
@@ -304,17 +366,6 @@ export default function Movimientos() {
       toast.success(`Supervisor autocompletado: ${item.supervisor}`, { duration: 2000 });
     }
   };
-
-  // ============================================
-  // ✅ LISTA DE SUPERVISORES ÚNICOS (histórico, como fallback)
-  // ============================================
-  const supervisoresHistoricos = useMemo(() => {
-    const set = new Set();
-    movimientos.forEach(m => {
-      if (m.supervisor && m.supervisor.trim()) set.add(m.supervisor.trim());
-    });
-    return Array.from(set).sort();
-  }, [movimientos]);
 
   // ============================================
   // EXPORTAR A EXCEL
@@ -667,7 +718,6 @@ export default function Movimientos() {
             )}
             {formData.tipo === 'salida' && (
               <>
-                {/* ✅ AUTOCOMPLETE CAPATAZ (destino) */}
                 <AutocompleteInput
                   value={formData.destino}
                   onChange={(val) => setFormData({ ...formData, destino: val })}
@@ -677,10 +727,8 @@ export default function Movimientos() {
                   icon={FiTruck}
                   label="Destino (Capataz)"
                   required
-                  helpText="💡 Sugerencias desde el catálogo de cuadrillas. Al elegir, se autocompleta el supervisor."
+                  helpText="💡 Sugerencias del catálogo de cuadrillas e historial. Al elegir, se autocompleta el supervisor."
                 />
-
-                {/* ✅ AUTOCOMPLETE SUPERVISOR */}
                 <AutocompleteInput
                   value={formData.supervisor}
                   onChange={(val) => setFormData({ ...formData, supervisor: val })}
@@ -688,7 +736,7 @@ export default function Movimientos() {
                   placeholder="Nombre del Jefe de Frente"
                   icon={FiShield}
                   label="Supervisor (Jefe de Frente)"
-                  helpText="💡 Sugerencias desde el catálogo de cuadrillas."
+                  helpText="💡 Sugerencias del catálogo de cuadrillas e historial."
                 />
               </>
             )}
@@ -938,7 +986,6 @@ export default function Movimientos() {
               )}
               {editFormData.tipo === 'salida' && (
                 <>
-                  {/* ✅ AUTOCOMPLETE CAPATAZ (edición) */}
                   <AutocompleteInput
                     value={editFormData.destino}
                     onChange={(val) => setEditFormData({ ...editFormData, destino: val })}
@@ -949,8 +996,6 @@ export default function Movimientos() {
                     label="Destino (Capataz)"
                     required
                   />
-
-                  {/* ✅ AUTOCOMPLETE SUPERVISOR (edición) */}
                   <AutocompleteInput
                     value={editFormData.supervisor}
                     onChange={(val) => setEditFormData({ ...editFormData, supervisor: val })}
