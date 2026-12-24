@@ -3,6 +3,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import func
+from ..models.movimiento import Movimiento, MovimientoDetalle
+from ..models.tope_supervisor import TopeSupervisor
+from ..models.item import Item
 from datetime import date, datetime, timedelta
 from io import BytesIO
 from typing import Optional
@@ -309,3 +312,136 @@ def export_categoria_diario(
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename={filename}"}
     )
+
+# ============================================
+# ✅ NUEVO: REPORTE DIARIO POR SUPERVISOR (CON TOPE + ALERTA)
+# ============================================
+@router.get("/diario-supervisor")
+def reporte_diario_supervisor(
+    fecha: Optional[date] = None,
+    db: Session = Depends(get_db),
+):
+    """
+    Reporte diario de salidas agrupadas por supervisor + producto.
+    
+    - Suma las salidas del día por (supervisor, item_id)
+    - Compara contra el tope configurado en `topes_supervisor`
+    - Estado:
+        * OK         → < 80% del tope
+        * CERCA      → 80% a 100% del tope
+        * EXCEDIDO   → > 100% del tope
+        * SIN_TOPE   → no hay tope configurado
+    """
+    fecha = fecha or date.today()
+
+    # 1) Traer salidas del día con supervisor
+    rows = (
+        db.query(
+            Movimiento.supervisor,
+            MovimientoDetalle.item_id,
+            func.sum(MovimientoDetalle.cantidad).label("total"),
+        )
+        .join(MovimientoDetalle, MovimientoDetalle.movimiento_id == Movimiento.id)
+        .filter(
+            Movimiento.tipo == "salida",
+            Movimiento.fecha == fecha,
+            Movimiento.supervisor.isnot(None),
+            Movimiento.supervisor != "",
+        )
+        .group_by(Movimiento.supervisor, MovimientoDetalle.item_id)
+        .all()
+    )
+
+    if not rows:
+        return {
+            "fecha": fecha.isoformat(),
+            "supervisores": [],
+            "total_alertas": 0,
+            "alertas_criticas": 0,
+        }
+
+    # 2) Cargar info de items
+    item_ids = list({r.item_id for r in rows})
+    items_map = {
+        i.id: i
+        for i in db.query(Item).filter(Item.id.in_(item_ids)).all()
+    }
+
+    # 3) Cargar topes por (supervisor_lower, item_id)
+    supervisores_unicos = list({r.supervisor for r in rows})
+    topes_rows = (
+        db.query(TopeSupervisor)
+        .filter(
+            TopeSupervisor.activo == True,
+            func.lower(TopeSupervisor.supervisor).in_([s.lower() for s in supervisores_unicos]),
+        )
+        .all()
+    )
+    topes_map = {(t.supervisor.lower(), t.item_id): t.cantidad_max for t in topes_rows}
+
+    # 4) Agrupar por supervisor
+    por_supervisor = {}
+    for r in rows:
+        sup = r.supervisor
+        if sup not in por_supervisor:
+            por_supervisor[sup] = []
+        item = items_map.get(r.item_id)
+        salida = float(r.total or 0)
+        tope = topes_map.get((sup.lower(), r.item_id))
+
+        if tope is None:
+            estado = "SIN_TOPE"
+            pct = None
+        else:
+            pct = round((salida / tope) * 100, 1) if tope > 0 else 0
+            if pct > 100:
+                estado = "EXCEDIDO"
+            elif pct >= 80:
+                estado = "CERCA"
+            else:
+                estado = "OK"
+
+        por_supervisor[sup].append({
+            "item_id": r.item_id,
+            "item_nombre": item.nombre if item else f"Item #{r.item_id}",
+            "item_codigo": item.codigo if item else "—",
+            "unidad_medida": item.unidad_medida if item else None,
+            "salida_hoy": salida,
+            "tope": tope,
+            "porcentaje": pct,
+            "estado": estado,
+        })
+
+    # 5) Armar respuesta
+    supervisores_resp = []
+    total_alertas = 0
+    alertas_criticas = 0
+
+    for sup, items_list in sorted(por_supervisor.items(), key=lambda x: x[0].lower()):
+        # Ordenar: EXCEDIDO → CERCA → SIN_TOPE → OK, luego por porcentaje desc
+        orden = {"EXCEDIDO": 0, "CERCA": 1, "SIN_TOPE": 2, "OK": 3}
+        items_list.sort(key=lambda it: (orden.get(it["estado"], 9), -(it["porcentaje"] or 0)))
+
+        cerca = sum(1 for it in items_list if it["estado"] == "CERCA")
+        excedido = sum(1 for it in items_list if it["estado"] == "EXCEDIDO")
+        sin_tope = sum(1 for it in items_list if it["estado"] == "SIN_TOPE")
+
+        total_alertas += cerca + excedido
+        alertas_criticas += excedido
+
+        supervisores_resp.append({
+            "supervisor": sup,
+            "total_items": len(items_list),
+            "total_salidas": sum(it["salida_hoy"] for it in items_list),
+            "alertas_cerca": cerca,
+            "alertas_excedido": excedido,
+            "sin_tope": sin_tope,
+            "items": items_list,
+        })
+
+    return {
+        "fecha": fecha.isoformat(),
+        "supervisores": supervisores_resp,
+        "total_alertas": total_alertas,
+        "alertas_criticas": alertas_criticas,
+    }

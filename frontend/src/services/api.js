@@ -121,4 +121,22 @@ export const cuadrillaService = {
   },
 };
 
+// ============================================
+// ✅ NUEVO: TOPES SUPERVISOR
+// ============================================
+export const topeService = {
+  getAll: (params = {}) => api.get('/topes-supervisor/', { params }),
+  getSupervisores: () => api.get('/topes-supervisor/supervisores'),
+  create: (data) => api.post('/topes-supervisor/', data),
+  update: (id, data) => api.put(`/topes-supervisor/${id}`, data),
+  delete: (id) => api.delete(`/topes-supervisor/${id}`),
+};
+
+// ============================================
+// ✅ NUEVO: REPORTES (Diario por Supervisor)
+// ============================================
+export const reporteService = {
+  diarioSupervisor: (params = {}) => api.get('/reportes/diario-supervisor', { params }),
+};
+
 export default api;

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { itemService, warehouseService } from '../services/api';
+import { itemService, warehouseService, topeService, reporteService } from '../services/api';
 import api from '../services/api';
 import { useAuth } from '../hooks/useAuth';
 import { Bar, Doughnut } from 'react-chartjs-2';
@@ -18,7 +18,8 @@ import {
 } from 'chart.js';
 import {
   FiDownload, FiPrinter, FiTrendingUp, FiFilter,
-  FiFileText, FiPackage, FiEye, FiCalendar
+  FiFileText, FiPackage, FiEye, FiCalendar,
+  FiShield, FiAlertTriangle, FiSettings, FiUser, FiX, FiEdit2, FiTrash2, FiRefreshCw
 } from 'react-icons/fi';
 import * as XLSX from 'xlsx';
 import toast from 'react-hot-toast';
@@ -41,11 +42,12 @@ export default function Reportes() {
   const [warehouses, setWarehouses] = useState([]);
   const [selectedWarehouse, setSelectedWarehouse] = useState('all');
 
-  // ✅ NUEVO: estados para Kardex y Categoría DIARIO
+  // ✅ Kardex diario
   const [fechaKardex, setFechaKardex] = useState(new Date().toISOString().split('T')[0]);
   const [kardex, setKardex] = useState(null);
   const [loadingKardex, setLoadingKardex] = useState(false);
 
+  // ✅ Categoría DIARIO
   const [fechaDesde, setFechaDesde] = useState(() => {
     const d = new Date();
     return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().split('T')[0];
@@ -54,10 +56,26 @@ export default function Reportes() {
   const [diario, setDiario] = useState(null);
   const [loadingDiario, setLoadingDiario] = useState(false);
 
+  // ✅ NUEVO: Reporte Diario por Supervisor
+  const [fechaSupervisor, setFechaSupervisor] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
+  const [reporteSup, setReporteSup] = useState(null);
+  const [loadingSup, setLoadingSup] = useState(false);
+
+  // ✅ NUEVO: Gestión de topes
+  const [showTopesModal, setShowTopesModal] = useState(false);
+  const [topes, setTopes] = useState([]);
+  const [loadingTopes, setLoadingTopes] = useState(false);
+  const [topeForm, setTopeForm] = useState({ supervisor: '', item_id: '', cantidad_max: '' });
+  const [editingTopeId, setEditingTopeId] = useState(null);
+  const [supervisoresTope, setSupervisoresTope] = useState([]);
+  const [savingTope, setSavingTope] = useState(false);
+
   useEffect(() => {
     fetchData();
   }, []);
-
 
   const fetchData = async () => {
     try {
@@ -65,15 +83,15 @@ export default function Reportes() {
         itemService.getAll({ limit: 5000 }),
         warehouseService.getAll()
       ]);
-      
-      const itemsData = Array.isArray(itemsRes.data) 
-        ? itemsRes.data 
+
+      const itemsData = Array.isArray(itemsRes.data)
+        ? itemsRes.data
         : (itemsRes.data?.data || []);
-      
-      const warehousesData = Array.isArray(warehousesRes.data) 
-        ? warehousesRes.data 
+
+      const warehousesData = Array.isArray(warehousesRes.data)
+        ? warehousesRes.data
         : (warehousesRes.data?.data || []);
-      
+
       setItems(itemsData);
       setWarehouses(warehousesData);
     } catch (error) {
@@ -159,7 +177,103 @@ export default function Reportes() {
   };
 
   // ========================================================
-  // (Resto de tu lógica existente)
+  // ✅ REPORTE DIARIO POR SUPERVISOR
+  // ========================================================
+  const fetchReporteSupervisor = async () => {
+    try {
+      setLoadingSup(true);
+      const res = await reporteService.diarioSupervisor({ fecha: fechaSupervisor });
+      setReporteSup(res.data);
+    } catch (e) {
+      console.error('Error reporte supervisor:', e);
+      toast.error('Error al cargar reporte por supervisor');
+    } finally {
+      setLoadingSup(false);
+    }
+  };
+
+  // ========================================================
+  // ✅ GESTIÓN DE TOPES
+  // ========================================================
+  const fetchTopes = async () => {
+    try {
+      setLoadingTopes(true);
+      const [topesRes, supRes] = await Promise.all([
+        topeService.getAll({ limit: 500 }),
+        topeService.getSupervisores(),
+      ]);
+      setTopes(topesRes.data.data || []);
+      setSupervisoresTope(supRes.data.supervisores || []);
+    } catch (e) {
+      toast.error('Error al cargar topes');
+    } finally {
+      setLoadingTopes(false);
+    }
+  };
+
+  const openTopesModal = () => {
+    setShowTopesModal(true);
+    fetchTopes();
+  };
+
+  const resetTopeForm = () => {
+    setTopeForm({ supervisor: '', item_id: '', cantidad_max: '' });
+    setEditingTopeId(null);
+  };
+
+  const handleSaveTope = async (e) => {
+    e.preventDefault();
+    if (!topeForm.supervisor.trim()) return toast.error('Supervisor obligatorio');
+    if (!topeForm.item_id) return toast.error('Selecciona un producto');
+    if (!topeForm.cantidad_max || Number(topeForm.cantidad_max) <= 0) return toast.error('Cantidad inválida');
+
+    try {
+      setSavingTope(true);
+      const payload = {
+        supervisor: topeForm.supervisor.trim(),
+        item_id: parseInt(topeForm.item_id),
+        cantidad_max: parseFloat(topeForm.cantidad_max),
+        activo: true,
+      };
+      if (editingTopeId) {
+        await topeService.update(editingTopeId, payload);
+        toast.success('✅ Tope actualizado');
+      } else {
+        await topeService.create(payload);
+        toast.success('✅ Tope creado');
+      }
+      resetTopeForm();
+      fetchTopes();
+    } catch (error) {
+      toast.error(error.response?.data?.detail || '❌ Error al guardar tope');
+    } finally {
+      setSavingTope(false);
+    }
+  };
+
+  const handleEditTope = (t) => {
+    setTopeForm({
+      supervisor: t.supervisor,
+      item_id: t.item_id.toString(),
+      cantidad_max: t.cantidad_max.toString(),
+    });
+    setEditingTopeId(t.id);
+  };
+
+  const handleDeleteTope = async (t) => {
+    const ok = confirm(`¿Eliminar el tope de "${t.supervisor}" para "${t.item_nombre}"?`);
+    if (!ok) return;
+    try {
+      await topeService.delete(t.id);
+      toast.success('✅ Tope eliminado');
+      fetchTopes();
+    } catch (error) {
+      toast.error(error.response?.data?.detail || '❌ Error al eliminar');
+    }
+  };
+
+  // ========================================================
+  // RESTO DE LÓGICA EXISTENTE
   // ========================================================
   const safeItems = Array.isArray(items) ? items : [];
   const safeWarehouses = Array.isArray(warehouses) ? warehouses : [];
@@ -173,8 +287,8 @@ export default function Reportes() {
 
   const exportToExcel = () => {
     try {
-      const warehouseName = selectedWarehouse === 'all' 
-        ? 'Todos los almacenes' 
+      const warehouseName = selectedWarehouse === 'all'
+        ? 'Todos los almacenes'
         : safeWarehouses.find(w => w.id === parseInt(selectedWarehouse))?.nombre || 'Seleccionado';
 
       const exportData = filteredItems.map(item => ({
@@ -193,6 +307,40 @@ export default function Reportes() {
       XLSX.writeFile(wb, `reporte_${warehouseName}_${new Date().toISOString().split('T')[0]}.xlsx`);
       toast.success(`✅ Reporte exportado a Excel (${warehouseName})`);
     } catch (error) {
+      toast.error('❌ Error al exportar');
+    }
+  };
+
+  // ✅ Exportar reporte de supervisores a Excel
+  const exportSupervisoresExcel = () => {
+    try {
+      if (!reporteSup || reporteSup.supervisores.length === 0) {
+        return toast.error('No hay datos para exportar');
+      }
+
+      const rows = [];
+      reporteSup.supervisores.forEach(sup => {
+        sup.items.forEach(it => {
+          rows.push({
+            'Fecha': reporteSup.fecha,
+            'Supervisor': sup.supervisor,
+            'Código': it.item_codigo,
+            'Producto': it.item_nombre,
+            'Unidad': it.unidad_medida || '',
+            'Salida Hoy': it.salida_hoy,
+            'Tope': it.tope ?? '—',
+            'Porcentaje': it.porcentaje !== null ? `${it.porcentaje}%` : '—',
+            'Estado': it.estado,
+          });
+        });
+      });
+
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Diario Supervisor');
+      XLSX.writeFile(wb, `diario_supervisor_${reporteSup.fecha}.xlsx`);
+      toast.success('✅ Excel exportado');
+    } catch (e) {
       toast.error('❌ Error al exportar');
     }
   };
@@ -279,7 +427,7 @@ export default function Reportes() {
         </div>
       </div>
 
-      {/* ✅ NUEVO: KARDEX DIARIO */}
+      {/* ✅ KARDEX DIARIO (existente) */}
       <div className="glass rounded-2xl p-6 border border-white/5">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-4">
           <h2 className="text-xl font-semibold text-white flex items-center gap-2">
@@ -341,7 +489,7 @@ export default function Reportes() {
         )}
       </div>
 
-      {/* ✅ NUEVO: CATEGORÍA DIARIO */}
+      {/* ✅ CATEGORÍA DIARIO (existente) */}
       <div className="glass rounded-2xl p-6 border border-white/5">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-4">
           <h2 className="text-xl font-semibold text-white flex items-center gap-2">
@@ -411,7 +559,176 @@ export default function Reportes() {
         )}
       </div>
 
-      {/* Filtro por almacén */}
+      {/* ✅ NUEVO: REPORTE DIARIO POR SUPERVISOR */}
+      <div className="glass rounded-2xl p-6 border border-white/5">
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-4">
+          <h2 className="text-xl font-semibold text-white flex items-center gap-2">
+            <FiShield className="w-5 h-5 text-neon-cyan" /> Reporte Diario por Supervisor
+          </h2>
+          <div className="flex gap-2 flex-wrap items-center">
+            <input
+              type="date"
+              value={fechaSupervisor}
+              onChange={(e) => setFechaSupervisor(e.target.value)}
+              className="input-glass text-sm"
+            />
+            <button
+              onClick={fetchReporteSupervisor}
+              disabled={loadingSup}
+              className="btn-neon text-white flex items-center gap-2 px-3 py-2"
+            >
+              <FiEye className="w-4 h-4" /> {loadingSup ? 'Cargando...' : 'Ver'}
+            </button>
+            <button
+              onClick={exportSupervisoresExcel}
+              className="btn-glass text-white flex items-center gap-2 px-3 py-2"
+            >
+              <FiDownload className="w-4 h-4" /> Excel
+            </button>
+            <button
+              onClick={openTopesModal}
+              className="btn-glass text-white flex items-center gap-2 px-3 py-2"
+            >
+              <FiSettings className="w-4 h-4" /> Topes
+            </button>
+          </div>
+        </div>
+
+        {reporteSup && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div className="glass rounded-xl p-3">
+                <p className="text-xs text-gray-400">Supervisores activos</p>
+                <p className="text-2xl font-bold text-neon-blue">{reporteSup.supervisores.length}</p>
+              </div>
+              <div className="glass rounded-xl p-3">
+                <p className="text-xs text-gray-400">Total alertas</p>
+                <p className="text-2xl font-bold text-yellow-400">{reporteSup.total_alertas}</p>
+              </div>
+              <div className="glass rounded-xl p-3">
+                <p className="text-xs text-gray-400">Excedidos</p>
+                <p className="text-2xl font-bold text-neon-pink">{reporteSup.alertas_criticas}</p>
+              </div>
+              <div className="glass rounded-xl p-3">
+                <p className="text-xs text-gray-400">Fecha</p>
+                <p className="text-sm font-bold text-white">{reporteSup.fecha}</p>
+              </div>
+            </div>
+
+            {reporteSup.alertas_criticas > 0 && (
+              <div className="bg-red-500/10 border border-red-500/40 rounded-xl p-3 flex items-center gap-2">
+                <FiAlertTriangle className="w-5 h-5 text-red-400 flex-shrink-0" />
+                <p className="text-sm text-red-300">
+                  <strong>{reporteSup.alertas_criticas}</strong> producto(s) superaron el tope diario. Revisar con el supervisor.
+                </p>
+              </div>
+            )}
+
+            {reporteSup.supervisores.length === 0 ? (
+              <p className="text-center text-gray-500 text-sm py-6">
+                No hay salidas con supervisor registradas para esta fecha
+              </p>
+            ) : (
+              reporteSup.supervisores.map((sup) => (
+                <div key={sup.supervisor} className="glass rounded-xl p-4 border border-white/10">
+                  <div className="flex justify-between items-center mb-3">
+                    <div>
+                      <h3 className="text-white font-semibold flex items-center gap-2">
+                        <FiUser className="w-4 h-4 text-neon-cyan" /> {sup.supervisor}
+                      </h3>
+                      <p className="text-xs text-gray-400 mt-1">
+                        {sup.total_items} producto(s) · {sup.total_salidas} und total
+                      </p>
+                    </div>
+                    <div className="flex gap-2 text-xs">
+                      {sup.alertas_excedido > 0 && (
+                        <span className="px-2 py-1 rounded-full bg-red-500/20 text-red-300">
+                          🔴 {sup.alertas_excedido} excedido(s)
+                        </span>
+                      )}
+                      {sup.alertas_cerca > 0 && (
+                        <span className="px-2 py-1 rounded-full bg-yellow-500/20 text-yellow-300">
+                          🟡 {sup.alertas_cerca} cerca
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="text-gray-400 border-b border-white/10">
+                          <th className="text-left py-2 px-2">Producto</th>
+                          <th className="text-right py-2 px-2">Salida Hoy</th>
+                          <th className="text-right py-2 px-2">Tope</th>
+                          <th className="text-right py-2 px-2">%</th>
+                          <th className="text-center py-2 px-2">Estado</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {sup.items.map((it) => {
+                          const estadoColor =
+                            it.estado === 'EXCEDIDO' ? 'text-red-400' :
+                            it.estado === 'CERCA' ? 'text-yellow-400' :
+                            it.estado === 'SIN_TOPE' ? 'text-gray-500' :
+                            'text-neon-green';
+                          const barraColor =
+                            it.estado === 'EXCEDIDO' ? 'bg-red-500' :
+                            it.estado === 'CERCA' ? 'bg-yellow-500' :
+                            'bg-neon-green';
+                          return (
+                            <tr key={it.item_id} className="border-b border-white/5">
+                              <td className="py-2 px-2">
+                                <p className="text-white font-medium truncate max-w-[260px]">{it.item_nombre}</p>
+                                <p className="text-gray-500 text-[10px]">{it.item_codigo}</p>
+                              </td>
+                              <td className="text-right text-white font-bold py-2 px-2">
+                                {it.salida_hoy} {it.unidad_medida || ''}
+                              </td>
+                              <td className="text-right text-gray-300 py-2 px-2">
+                                {it.tope ?? '—'}
+                              </td>
+                              <td className="text-right py-2 px-2">
+                                {it.porcentaje !== null ? (
+                                  <div className="flex flex-col items-end">
+                                    <span className={`font-semibold ${estadoColor}`}>{it.porcentaje}%</span>
+                                    <div className="w-16 h-1 bg-white/10 rounded-full mt-1 overflow-hidden">
+                                      <div
+                                        className={`h-full ${barraColor}`}
+                                        style={{ width: `${Math.min(it.porcentaje, 100)}%` }}
+                                      />
+                                    </div>
+                                  </div>
+                                ) : '—'}
+                              </td>
+                              <td className="text-center py-2 px-2">
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${estadoColor} bg-white/5`}>
+                                  {it.estado === 'EXCEDIDO' && '🔴 EXCEDIDO'}
+                                  {it.estado === 'CERCA' && '🟡 CERCA'}
+                                  {it.estado === 'OK' && '🟢 OK'}
+                                  {it.estado === 'SIN_TOPE' && '⚪ SIN TOPE'}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {!reporteSup && !loadingSup && (
+          <p className="text-center text-gray-500 text-sm py-6">
+            Selecciona una fecha y haz clic en "Ver" para consultar el reporte
+          </p>
+        )}
+      </div>
+
+      {/* Filtro por almacén (existente) */}
       <div className="glass rounded-2xl p-4 border border-white/5">
         <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
           <div className="flex items-center gap-2">
@@ -442,7 +759,7 @@ export default function Reportes() {
         </div>
       </div>
 
-      {/* Gráficos */}
+      {/* Gráficos (existente) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="glass rounded-2xl p-6 border border-white/5">
           <h3 className="text-lg font-semibold text-white mb-4">Stock por Almacén</h3>
@@ -458,7 +775,7 @@ export default function Reportes() {
         </div>
       </div>
 
-      {/* Resumen */}
+      {/* Resumen (existente) */}
       <div className="glass rounded-2xl p-6 border border-white/5">
         <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
           <FiTrendingUp className="w-5 h-5 text-neon-green" />
@@ -489,6 +806,172 @@ export default function Reportes() {
           </div>
         </div>
       </div>
+
+      {/* ✅ NUEVO: MODAL DE CONFIGURACIÓN DE TOPES */}
+      {showTopesModal && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="glass rounded-2xl w-full max-w-4xl p-6 border border-white/10 max-h-[90vh] overflow-y-auto">
+            <div className="flex justify-between items-center mb-4">
+              <h2 className="text-xl font-semibold text-white flex items-center gap-2">
+                <FiSettings className="w-5 h-5 text-neon-blue" /> Configurar Topes por Supervisor
+              </h2>
+              <button
+                onClick={() => { setShowTopesModal(false); resetTopeForm(); }}
+                className="p-2 rounded-lg text-gray-400 hover:text-white"
+              >
+                <FiX className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Formulario */}
+            <form onSubmit={handleSaveTope} className="glass rounded-xl p-4 mb-4 border border-white/10">
+              <p className="text-sm text-gray-300 mb-3 font-medium">
+                {editingTopeId ? 'Editar tope' : 'Agregar nuevo tope'}
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-xs text-gray-400 mb-1">Supervisor *</label>
+                  <input
+                    type="text"
+                    list="supervisores-tope-list"
+                    value={topeForm.supervisor}
+                    onChange={(e) => setTopeForm({ ...topeForm, supervisor: e.target.value })}
+                    className="input-glass w-full text-sm"
+                    placeholder="Angelo Paredes..."
+                    required
+                  />
+                  <datalist id="supervisores-tope-list">
+                    {supervisoresTope.map((s, i) => <option key={i} value={s} />)}
+                  </datalist>
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block text-xs text-gray-400 mb-1">Producto *</label>
+                  <select
+                    value={topeForm.item_id}
+                    onChange={(e) => setTopeForm({ ...topeForm, item_id: e.target.value })}
+                    className="input-glass w-full text-sm"
+                    required
+                  >
+                    <option value="">— Seleccionar producto —</option>
+                    {safeItems.map(it => (
+                      <option key={it.id} value={it.id}>
+                        {it.codigo} · {it.nombre}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-gray-400 mb-1">Tope diario *</label>
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    value={topeForm.cantidad_max}
+                    onChange={(e) => setTopeForm({ ...topeForm, cantidad_max: e.target.value })}
+                    className="input-glass w-full text-sm"
+                    placeholder="Ej: 50"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="flex gap-2 mt-3">
+                {editingTopeId && (
+                  <button
+                    type="button"
+                    onClick={resetTopeForm}
+                    className="px-4 py-2 rounded-lg glass text-gray-300 hover:text-white text-sm"
+                  >
+                    Cancelar edición
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={savingTope}
+                  className={`px-4 py-2 rounded-lg text-white text-sm font-medium flex items-center gap-2 ${savingTope ? 'bg-gray-700 opacity-50 cursor-not-allowed' : 'btn-neon'}`}
+                >
+                  {savingTope ? (
+                    <><div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>Guardando...</>
+                  ) : (
+                    <>{editingTopeId ? 'Actualizar Tope' : 'Crear Tope'}</>
+                  )}
+                </button>
+              </div>
+            </form>
+
+            {/* Lista de topes */}
+            <div className="glass rounded-xl p-4 border border-white/10">
+              <div className="flex justify-between items-center mb-3">
+                <p className="text-sm text-gray-300 font-medium">
+                  Topes configurados ({topes.length})
+                </p>
+                <button
+                  onClick={fetchTopes}
+                  className="p-1.5 rounded-lg glass text-gray-400 hover:text-white"
+                  title="Refrescar"
+                >
+                  <FiRefreshCw className="w-4 h-4" />
+                </button>
+              </div>
+
+              {loadingTopes ? (
+                <p className="text-center text-gray-500 text-sm py-4">Cargando...</p>
+              ) : topes.length === 0 ? (
+                <p className="text-center text-gray-500 text-sm py-6">
+                  No hay topes configurados. Crea el primero arriba.
+                </p>
+              ) : (
+                <div className="overflow-x-auto max-h-72 overflow-y-auto">
+                  <table className="w-full text-xs">
+                    <thead className="sticky top-0 bg-black/80">
+                      <tr className="text-gray-400 border-b border-white/10">
+                        <th className="text-left py-2 px-2">Supervisor</th>
+                        <th className="text-left py-2 px-2">Producto</th>
+                        <th className="text-right py-2 px-2">Tope diario</th>
+                        <th className="text-center py-2 px-2">Acciones</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {topes.map(t => (
+                        <tr key={t.id} className="border-b border-white/5 hover:bg-white/5">
+                          <td className="py-2 px-2 text-neon-cyan font-medium">{t.supervisor}</td>
+                          <td className="py-2 px-2">
+                            <p className="text-white truncate max-w-[240px]">{t.item_nombre}</p>
+                            <p className="text-gray-500 text-[10px]">{t.item_codigo}</p>
+                          </td>
+                          <td className="py-2 px-2 text-right text-white font-bold">
+                            {t.cantidad_max} {t.unidad_medida || ''}
+                          </td>
+                          <td className="py-2 px-2 text-center">
+                            <div className="flex justify-center gap-1">
+                              <button
+                                onClick={() => handleEditTope(t)}
+                                className="p-1.5 rounded-lg text-blue-400 hover:bg-blue-500/20"
+                                title="Editar"
+                              >
+                                <FiEdit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => handleDeleteTope(t)}
+                                className="p-1.5 rounded-lg text-red-400 hover:bg-red-500/20"
+                                title="Eliminar"
+                              >
+                                <FiTrash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
