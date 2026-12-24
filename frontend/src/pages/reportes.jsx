@@ -19,7 +19,8 @@ import {
 import {
   FiDownload, FiPrinter, FiTrendingUp, FiFilter,
   FiFileText, FiPackage, FiEye, FiCalendar,
-  FiShield, FiAlertTriangle, FiSettings, FiUser, FiX, FiEdit2, FiTrash2, FiRefreshCw
+  FiShield, FiAlertTriangle, FiSettings, FiUser, FiX,
+  FiEdit2, FiTrash2, FiRefreshCw, FiMaximize2
 } from 'react-icons/fi';
 import * as XLSX from 'xlsx';
 import toast from 'react-hot-toast';
@@ -46,6 +47,7 @@ export default function Reportes() {
   const [fechaKardex, setFechaKardex] = useState(new Date().toISOString().split('T')[0]);
   const [kardex, setKardex] = useState(null);
   const [loadingKardex, setLoadingKardex] = useState(false);
+  const [showKardexModal, setShowKardexModal] = useState(false);   // ✅ NUEVO
 
   // ✅ Categoría DIARIO
   const [fechaDesde, setFechaDesde] = useState(() => {
@@ -55,8 +57,9 @@ export default function Reportes() {
   const [fechaHasta, setFechaHasta] = useState(new Date().toISOString().split('T')[0]);
   const [diario, setDiario] = useState(null);
   const [loadingDiario, setLoadingDiario] = useState(false);
+  const [showDiarioModal, setShowDiarioModal] = useState(false);   // ✅ NUEVO
 
-  // ✅ NUEVO: Reporte Diario por Supervisor
+  // ✅ Reporte Diario por Supervisor
   const [fechaSupervisor, setFechaSupervisor] = useState(() => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -64,7 +67,7 @@ export default function Reportes() {
   const [reporteSup, setReporteSup] = useState(null);
   const [loadingSup, setLoadingSup] = useState(false);
 
-  // ✅ NUEVO: Gestión de topes
+  // ✅ Gestión de topes
   const [showTopesModal, setShowTopesModal] = useState(false);
   const [topes, setTopes] = useState([]);
   const [loadingTopes, setLoadingTopes] = useState(false);
@@ -76,6 +79,19 @@ export default function Reportes() {
   useEffect(() => {
     fetchData();
   }, []);
+
+  // ✅ Cerrar modales con ESC
+  useEffect(() => {
+    const handler = (e) => {
+      if (e.key === 'Escape') {
+        if (showKardexModal) setShowKardexModal(false);
+        if (showDiarioModal) setShowDiarioModal(false);
+        if (showTopesModal) setShowTopesModal(false);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [showKardexModal, showDiarioModal, showTopesModal]);
 
   const fetchData = async () => {
     try {
@@ -110,6 +126,7 @@ export default function Reportes() {
       setLoadingKardex(true);
       const res = await api.get('/reportes/kardex-diario', { params: { fecha: fechaKardex } });
       setKardex(res.data);
+      setShowKardexModal(true);   // ✅ Abrir modal al obtener datos
     } catch (e) {
       toast.error('Error al cargar Kardex');
     } finally {
@@ -138,6 +155,31 @@ export default function Reportes() {
     }
   };
 
+  const imprimirKardex = () => {
+    const el = document.getElementById('kardex-modal-print');
+    if (!el) return;
+    const win = window.open('', '_blank', 'width=1200,height=800');
+    win.document.write(`
+      <html>
+        <head>
+          <title>Kardex ${fechaKardex}</title>
+          <style>
+            body { font-family: Arial, sans-serif; padding: 20px; color: #111; }
+            h1 { font-size: 18px; margin-bottom: 12px; }
+            table { width: 100%; border-collapse: collapse; font-size: 12px; }
+            th, td { border: 1px solid #ccc; padding: 6px 8px; text-align: left; }
+            th { background: #f3f4f6; }
+            .num { text-align: right; }
+          </style>
+        </head>
+        <body>${el.innerHTML}</body>
+      </html>
+    `);
+    win.document.close();
+    win.focus();
+    win.print();
+  };
+
   // ========================================================
   // ✅ CATEGORÍA DIARIO
   // ========================================================
@@ -148,6 +190,7 @@ export default function Reportes() {
         params: { fecha_desde: fechaDesde, fecha_hasta: fechaHasta },
       });
       setDiario(res.data);
+      setShowDiarioModal(true);   // ✅ Abrir modal al obtener datos
     } catch (e) {
       toast.error('Error al cargar Categoría DIARIO');
     } finally {
@@ -174,6 +217,31 @@ export default function Reportes() {
     } catch (e) {
       toast.error('❌ Error al descargar reporte', { id: 'diario' });
     }
+  };
+
+  const imprimirDiario = () => {
+    const el = document.getElementById('diario-modal-print');
+    if (!el) return;
+    const win = window.open('', '_blank', 'width=1200,height=800');
+    win.document.write(`
+      <html>
+        <head>
+          <title>Categoría DIARIO ${fechaDesde} - ${fechaHasta}</title>
+          <style>
+            body { font-family: Arial, sans-serif; padding: 20px; color: #111; }
+            h1 { font-size: 18px; margin-bottom: 12px; }
+            table { width: 100%; border-collapse: collapse; font-size: 12px; }
+            th, td { border: 1px solid #ccc; padding: 6px 8px; text-align: left; }
+            th { background: #f3f4f6; }
+            .num { text-align: right; }
+          </style>
+        </head>
+        <body>${el.innerHTML}</body>
+      </html>
+    `);
+    win.document.close();
+    win.focus();
+    win.print();
   };
 
   // ========================================================
@@ -311,7 +379,6 @@ export default function Reportes() {
     }
   };
 
-  // ✅ Exportar reporte de supervisores a Excel
   const exportSupervisoresExcel = () => {
     try {
       if (!reporteSup || reporteSup.supervisores.length === 0) {
@@ -399,6 +466,21 @@ export default function Reportes() {
     }
   };
 
+  // Totales Kardex para el modal
+  const kardexTotales = kardex ? {
+    ingresos: kardex.items.reduce((s, it) => s + (it.ingresos || 0), 0),
+    egresos: kardex.items.reduce((s, it) => s + (it.egresos || 0), 0),
+    items: kardex.items.length,
+  } : null;
+
+  // Totales Diario para el modal
+  const diarioTotales = diario ? {
+    inicial: diario.items.reduce((s, it) => s + (it.stock_inicial || 0), 0),
+    ingresos: diario.items.reduce((s, it) => s + (it.ingresos || 0), 0),
+    egresos: diario.items.reduce((s, it) => s + (it.egresos || 0), 0),
+    actual: diario.items.reduce((s, it) => s + (it.stock_actual || 0), 0),
+  } : null;
+
   return (
     <div className="p-4 md:p-6 space-y-6">
       {/* Header */}
@@ -427,12 +509,17 @@ export default function Reportes() {
         </div>
       </div>
 
-      {/* ✅ KARDEX DIARIO (existente) */}
+      {/* ✅ KARDEX DIARIO - Controles (la tabla se ve en modal) */}
       <div className="glass rounded-2xl p-6 border border-white/5">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-4">
-          <h2 className="text-xl font-semibold text-white flex items-center gap-2">
-            <FiFileText className="w-5 h-5 text-neon-blue" /> Kardex del Día
-          </h2>
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+          <div>
+            <h2 className="text-xl font-semibold text-white flex items-center gap-2">
+              <FiFileText className="w-5 h-5 text-neon-blue" /> Kardex del Día
+            </h2>
+            <p className="text-xs text-gray-400 mt-1">
+              Vista previa en modal grande con descripción completa del producto
+            </p>
+          </div>
           <div className="flex gap-2 flex-wrap">
             <input
               type="date"
@@ -445,7 +532,7 @@ export default function Reportes() {
               disabled={loadingKardex}
               className="btn-neon text-white flex items-center gap-2 px-3 py-2"
             >
-              <FiEye className="w-4 h-4" /> {loadingKardex ? 'Cargando...' : 'Ver'}
+              <FiMaximize2 className="w-4 h-4" /> {loadingKardex ? 'Cargando...' : 'Vista previa'}
             </button>
             <button
               onClick={descargarKardex}
@@ -455,46 +542,19 @@ export default function Reportes() {
             </button>
           </div>
         </div>
-
-        {kardex && (
-          <div>
-            <p className="text-sm text-gray-400 mb-3">
-              Movimientos totales: <span className="text-neon-green font-bold">{kardex.total_movimientos}</span>
-            </p>
-            <div className="max-h-80 overflow-y-auto space-y-1">
-              {kardex.items.length === 0 ? (
-                <p className="text-center text-gray-500 py-6 text-sm">Sin movimientos este día</p>
-              ) : (
-                kardex.items.map(it => (
-                  <div key={it.item_id} className="glass rounded-lg p-2 flex justify-between text-xs">
-                    <div className="flex-1 min-w-0">
-                      <p className="text-white font-medium truncate">{it.nombre}</p>
-                      <p className="text-gray-400">{it.codigo}</p>
-                    </div>
-                    <div className="flex gap-3 text-right">
-                      <div>
-                        <p className="text-neon-green">+{it.ingresos}</p>
-                        <p className="text-neon-pink">-{it.egresos}</p>
-                      </div>
-                      <div className="text-white font-bold">
-                        <p>{it.stock_actual}</p>
-                        <p className="text-gray-500 text-[10px]">{it.unidad}</p>
-                      </div>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        )}
       </div>
 
-      {/* ✅ CATEGORÍA DIARIO (existente) */}
+      {/* ✅ CATEGORÍA DIARIO - Controles (la tabla se ve en modal) */}
       <div className="glass rounded-2xl p-6 border border-white/5">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-4">
-          <h2 className="text-xl font-semibold text-white flex items-center gap-2">
-            <FiPackage className="w-5 h-5 text-neon-blue" /> Categoría DIARIO
-          </h2>
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+          <div>
+            <h2 className="text-xl font-semibold text-white flex items-center gap-2">
+              <FiPackage className="w-5 h-5 text-neon-blue" /> Categoría DIARIO
+            </h2>
+            <p className="text-xs text-gray-400 mt-1">
+              Vista previa en modal grande con descripción completa del producto
+            </p>
+          </div>
           <div className="flex gap-2 flex-wrap items-center">
             <div className="flex items-center gap-1">
               <FiCalendar className="w-4 h-4 text-gray-500" />
@@ -517,7 +577,7 @@ export default function Reportes() {
               disabled={loadingDiario}
               className="btn-neon text-white flex items-center gap-2 px-3 py-2"
             >
-              <FiEye className="w-4 h-4" /> {loadingDiario ? 'Cargando...' : 'Ver'}
+              <FiMaximize2 className="w-4 h-4" /> {loadingDiario ? 'Cargando...' : 'Vista previa'}
             </button>
             <button
               onClick={descargarDiario}
@@ -527,39 +587,9 @@ export default function Reportes() {
             </button>
           </div>
         </div>
-
-        {diario && (
-          <div className="max-h-96 overflow-y-auto">
-            <table className="w-full text-xs">
-              <thead className="sticky top-0 bg-black/80">
-                <tr className="text-gray-400 border-b border-white/10">
-                  <th className="text-left py-2 px-1">Material</th>
-                  <th className="text-right py-2 px-1">Inicial</th>
-                  <th className="text-right py-2 px-1 text-neon-green">Ingresos</th>
-                  <th className="text-right py-2 px-1 text-neon-pink">Egresos</th>
-                  <th className="text-right py-2 px-1">Actual</th>
-                </tr>
-              </thead>
-              <tbody>
-                {diario.items.map(it => (
-                  <tr key={it.item_id} className="border-b border-white/5">
-                    <td className="py-2 px-1">
-                      <p className="text-white truncate max-w-[260px]">{it.nombre}</p>
-                      <p className="text-gray-500 text-[10px]">{it.codigo}</p>
-                    </td>
-                    <td className="text-right text-gray-300 py-2 px-1">{it.stock_inicial}</td>
-                    <td className="text-right text-neon-green py-2 px-1">+{it.ingresos}</td>
-                    <td className="text-right text-neon-pink py-2 px-1">-{it.egresos}</td>
-                    <td className="text-right text-white font-bold py-2 px-1">{it.stock_actual}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
       </div>
 
-      {/* ✅ NUEVO: REPORTE DIARIO POR SUPERVISOR */}
+      {/* ✅ REPORTE DIARIO POR SUPERVISOR (igual que Paso 5) */}
       <div className="glass rounded-2xl p-6 border border-white/5">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-4">
           <h2 className="text-xl font-semibold text-white flex items-center gap-2">
@@ -728,7 +758,7 @@ export default function Reportes() {
         )}
       </div>
 
-      {/* Filtro por almacén (existente) */}
+      {/* Filtro por almacén */}
       <div className="glass rounded-2xl p-4 border border-white/5">
         <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
           <div className="flex items-center gap-2">
@@ -759,7 +789,7 @@ export default function Reportes() {
         </div>
       </div>
 
-      {/* Gráficos (existente) */}
+      {/* Gráficos */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="glass rounded-2xl p-6 border border-white/5">
           <h3 className="text-lg font-semibold text-white mb-4">Stock por Almacén</h3>
@@ -775,7 +805,7 @@ export default function Reportes() {
         </div>
       </div>
 
-      {/* Resumen (existente) */}
+      {/* Resumen */}
       <div className="glass rounded-2xl p-6 border border-white/5">
         <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
           <FiTrendingUp className="w-5 h-5 text-neon-green" />
@@ -807,7 +837,279 @@ export default function Reportes() {
         </div>
       </div>
 
-      {/* ✅ NUEVO: MODAL DE CONFIGURACIÓN DE TOPES */}
+      {/* ======================================================== */}
+      {/* ✅ MODAL GRANDE: KARDEX DEL DÍA */}
+      {/* ======================================================== */}
+      {showKardexModal && kardex && (
+        <div
+          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-2 md:p-6"
+          onClick={() => setShowKardexModal(false)}
+        >
+          <div
+            className="glass rounded-2xl w-full max-w-7xl border border-white/10 max-h-[95vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header del modal */}
+            <div className="flex justify-between items-center p-4 md:p-5 border-b border-white/10 flex-shrink-0">
+              <div>
+                <h2 className="text-xl md:text-2xl font-semibold text-white flex items-center gap-2">
+                  <FiFileText className="w-6 h-6 text-neon-blue" /> Kardex del Día
+                </h2>
+                <p className="text-xs text-gray-400 mt-1">
+                  Fecha: <span className="text-white font-medium">{fechaKardex}</span> ·
+                  Movimientos totales: <span className="text-neon-green font-bold">{kardex.total_movimientos}</span>
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  onClick={descargarKardex}
+                  className="btn-glass text-white flex items-center gap-2 px-3 py-2 text-sm"
+                >
+                  <FiDownload className="w-4 h-4" /> Excel
+                </button>
+                <button
+                  onClick={imprimirKardex}
+                  className="btn-glass text-white flex items-center gap-2 px-3 py-2 text-sm"
+                >
+                  <FiPrinter className="w-4 h-4" /> Imprimir
+                </button>
+                <button
+                  onClick={() => setShowKardexModal(false)}
+                  className="p-2 rounded-lg text-gray-400 hover:text-white hover:bg-white/10"
+                  title="Cerrar (Esc)"
+                >
+                  <FiX className="w-6 h-6" />
+                </button>
+              </div>
+            </div>
+
+            {/* Resumen rápido */}
+            {kardexTotales && (
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 p-4 border-b border-white/10 flex-shrink-0">
+                <div className="glass rounded-lg p-3">
+                  <p className="text-xs text-gray-400">Productos con movimiento</p>
+                  <p className="text-lg font-bold text-neon-blue">{kardexTotales.items}</p>
+                </div>
+                <div className="glass rounded-lg p-3">
+                  <p className="text-xs text-gray-400">Ingresos totales</p>
+                  <p className="text-lg font-bold text-neon-green">+{kardexTotales.ingresos}</p>
+                </div>
+                <div className="glass rounded-lg p-3">
+                  <p className="text-xs text-gray-400">Egresos totales</p>
+                  <p className="text-lg font-bold text-neon-pink">-{kardexTotales.egresos}</p>
+                </div>
+                <div className="glass rounded-lg p-3">
+                  <p className="text-xs text-gray-400">Neto</p>
+                  <p className={`text-lg font-bold ${(kardexTotales.ingresos - kardexTotales.egresos) >= 0 ? 'text-neon-green' : 'text-neon-pink'}`}>
+                    {(kardexTotales.ingresos - kardexTotales.egresos) >= 0 ? '+' : ''}
+                    {kardexTotales.ingresos - kardexTotales.egresos}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Tabla con scroll */}
+            <div className="flex-1 overflow-auto p-4">
+              {kardex.items.length === 0 ? (
+                <div className="text-center py-16">
+                  <FiFileText className="w-16 h-16 text-gray-600 mx-auto mb-3" />
+                  <p className="text-gray-400 text-sm">Sin movimientos este día</p>
+                </div>
+              ) : (
+                <div id="kardex-modal-print">
+                  <h1 style={{ display: 'none' }}>Kardex del Día {fechaKardex}</h1>
+                  <table className="w-full text-sm">
+                    <thead className="sticky top-0 bg-black/90 backdrop-blur">
+                      <tr className="text-gray-300 border-b-2 border-neon-blue/40">
+                        <th className="text-left py-3 px-3">Código</th>
+                        <th className="text-left py-3 px-3">Producto (descripción completa)</th>
+                        <th className="text-right py-3 px-3 text-neon-green">Ingresos</th>
+                        <th className="text-right py-3 px-3 text-neon-pink">Egresos</th>
+                        <th className="text-right py-3 px-3">Stock Actual</th>
+                        <th className="text-center py-3 px-3">Unidad</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {kardex.items.map(it => (
+                        <tr key={it.item_id} className="border-b border-white/5 hover:bg-white/5">
+                          <td className="py-3 px-3 text-gray-400 font-mono text-xs whitespace-nowrap align-top">
+                            {it.codigo}
+                          </td>
+                          <td className="py-3 px-3 text-white font-medium align-top">
+                            <div className="whitespace-normal break-words min-w-[300px]">
+                              {it.nombre}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-right text-neon-green font-bold whitespace-nowrap align-top">
+                            {it.ingresos > 0 ? `+${it.ingresos}` : '—'}
+                          </td>
+                          <td className="py-3 px-3 text-right text-neon-pink font-bold whitespace-nowrap align-top">
+                            {it.egresos > 0 ? `-${it.egresos}` : '—'}
+                          </td>
+                          <td className="py-3 px-3 text-right text-white font-bold whitespace-nowrap align-top">
+                            {it.stock_actual}
+                          </td>
+                          <td className="py-3 px-3 text-center text-gray-400 text-xs whitespace-nowrap align-top">
+                            {it.unidad || 'und'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="p-3 border-t border-white/10 flex justify-end flex-shrink-0">
+              <button
+                onClick={() => setShowKardexModal(false)}
+                className="px-4 py-2 rounded-lg glass text-gray-300 hover:text-white text-sm"
+              >
+                Cerrar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ======================================================== */}
+      {/* ✅ MODAL GRANDE: CATEGORÍA DIARIO */}
+      {/* ======================================================== */}
+      {showDiarioModal && diario && (
+        <div
+          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-2 md:p-6"
+          onClick={() => setShowDiarioModal(false)}
+        >
+          <div
+            className="glass rounded-2xl w-full max-w-7xl border border-white/10 max-h-[95vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header del modal */}
+            <div className="flex justify-between items-center p-4 md:p-5 border-b border-white/10 flex-shrink-0">
+              <div>
+                <h2 className="text-xl md:text-2xl font-semibold text-white flex items-center gap-2">
+                  <FiPackage className="w-6 h-6 text-neon-blue" /> Categoría DIARIO
+                </h2>
+                <p className="text-xs text-gray-400 mt-1">
+                  Rango: <span className="text-white font-medium">{fechaDesde}</span> →
+                  <span className="text-white font-medium"> {fechaHasta}</span> ·
+                  Productos: <span className="text-neon-green font-bold">{diario.items.length}</span>
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  onClick={descargarDiario}
+                  className="btn-glass text-white flex items-center gap-2 px-3 py-2 text-sm"
+                >
+                  <FiDownload className="w-4 h-4" /> Excel
+                </button>
+                <button
+                  onClick={imprimirDiario}
+                  className="btn-glass text-white flex items-center gap-2 px-3 py-2 text-sm"
+                >
+                  <FiPrinter className="w-4 h-4" /> Imprimir
+                </button>
+                <button
+                  onClick={() => setShowDiarioModal(false)}
+                  className="p-2 rounded-lg text-gray-400 hover:text-white hover:bg-white/10"
+                  title="Cerrar (Esc)"
+                >
+                  <FiX className="w-6 h-6" />
+                </button>
+              </div>
+            </div>
+
+            {/* Resumen rápido */}
+            {diarioTotales && (
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 p-4 border-b border-white/10 flex-shrink-0">
+                <div className="glass rounded-lg p-3">
+                  <p className="text-xs text-gray-400">Stock inicial</p>
+                  <p className="text-lg font-bold text-gray-300">{diarioTotales.inicial}</p>
+                </div>
+                <div className="glass rounded-lg p-3">
+                  <p className="text-xs text-gray-400">Ingresos</p>
+                  <p className="text-lg font-bold text-neon-green">+{diarioTotales.ingresos}</p>
+                </div>
+                <div className="glass rounded-lg p-3">
+                  <p className="text-xs text-gray-400">Egresos</p>
+                  <p className="text-lg font-bold text-neon-pink">-{diarioTotales.egresos}</p>
+                </div>
+                <div className="glass rounded-lg p-3">
+                  <p className="text-xs text-gray-400">Stock actual</p>
+                  <p className="text-lg font-bold text-white">{diarioTotales.actual}</p>
+                </div>
+              </div>
+            )}
+
+            {/* Tabla con scroll */}
+            <div className="flex-1 overflow-auto p-4">
+              {diario.items.length === 0 ? (
+                <div className="text-center py-16">
+                  <FiPackage className="w-16 h-16 text-gray-600 mx-auto mb-3" />
+                  <p className="text-gray-400 text-sm">Sin movimientos en el rango</p>
+                </div>
+              ) : (
+                <div id="diario-modal-print">
+                  <h1 style={{ display: 'none' }}>Categoría DIARIO {fechaDesde} - {fechaHasta}</h1>
+                  <table className="w-full text-sm">
+                    <thead className="sticky top-0 bg-black/90 backdrop-blur">
+                      <tr className="text-gray-300 border-b-2 border-neon-blue/40">
+                        <th className="text-left py-3 px-3">Código</th>
+                        <th className="text-left py-3 px-3">Producto (descripción completa)</th>
+                        <th className="text-right py-3 px-3">Stock Inicial</th>
+                        <th className="text-right py-3 px-3 text-neon-green">Ingresos</th>
+                        <th className="text-right py-3 px-3 text-neon-pink">Egresos</th>
+                        <th className="text-right py-3 px-3">Stock Actual</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {diario.items.map(it => (
+                        <tr key={it.item_id} className="border-b border-white/5 hover:bg-white/5">
+                          <td className="py-3 px-3 text-gray-400 font-mono text-xs whitespace-nowrap align-top">
+                            {it.codigo}
+                          </td>
+                          <td className="py-3 px-3 text-white font-medium align-top">
+                            <div className="whitespace-normal break-words min-w-[300px]">
+                              {it.nombre}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-right text-gray-300 whitespace-nowrap align-top">
+                            {it.stock_inicial}
+                          </td>
+                          <td className="py-3 px-3 text-right text-neon-green font-bold whitespace-nowrap align-top">
+                            {it.ingresos > 0 ? `+${it.ingresos}` : '—'}
+                          </td>
+                          <td className="py-3 px-3 text-right text-neon-pink font-bold whitespace-nowrap align-top">
+                            {it.egresos > 0 ? `-${it.egresos}` : '—'}
+                          </td>
+                          <td className="py-3 px-3 text-right text-white font-bold whitespace-nowrap align-top">
+                            {it.stock_actual}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="p-3 border-t border-white/10 flex justify-end flex-shrink-0">
+              <button
+                onClick={() => setShowDiarioModal(false)}
+                className="px-4 py-2 rounded-lg glass text-gray-300 hover:text-white text-sm"
+              >
+                Cerrar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ======================================================== */}
+      {/* ✅ MODAL DE CONFIGURACIÓN DE TOPES (Paso 5) */}
+      {/* ======================================================== */}
       {showTopesModal && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="glass rounded-2xl w-full max-w-4xl p-6 border border-white/10 max-h-[90vh] overflow-y-auto">
