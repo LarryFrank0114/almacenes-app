@@ -1,11 +1,12 @@
 from fastapi import FastAPI
+from .routers import cuadrillas
 from fastapi.middleware.cors import CORSMiddleware
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from .core.database import engine, Base
 # ✅ Importamos reportes
 from .routers import (
     almacenes, items, configuracion, usuarios, notificaciones,
-    movimientos, audit_log, jarvis, reportes
+    movimientos, audit_log, jarvis, reportes, cuadrillas
 )
 
 app = FastAPI(
@@ -45,7 +46,7 @@ app.include_router(audit_log.router)
 app.include_router(jarvis.router, prefix="/api/jarvis", tags=["jarvis"])
 # ✅ NUEVO: Reportes (Kardex diario + Categoría DIARIO)
 app.include_router(reportes.router)
-
+app.include_router(cuadrillas.router)
 @app.on_event("startup")
 def on_startup():
     Base.metadata.create_all(bind=engine)
@@ -64,6 +65,7 @@ def root():
             "jarvis_ia": "/api/jarvis/parse-command",
             "reportes_kardex": "/reportes/kardex-diario",
             "reportes_categoria_diario": "/reportes/categoria-diario",
+            "cuadrillas": "/cuadrillas/",
         }
     }
 

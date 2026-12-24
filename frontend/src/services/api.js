@@ -98,7 +98,27 @@ export const jarvisService = {
     return api.post('/api/jarvis/transcribe', formData, {
       headers: { 'Content-Type': 'multipart/form-data' }
     });
-  }
+  },
+};
+
+// ============================================
+// ✅ NUEVO: CUADRILLAS
+// ============================================
+export const cuadrillaService = {
+  getAll: (params = {}) => api.get('/cuadrillas/', { params }),
+  getById: (id) => api.get(`/cuadrillas/${id}`),
+  create: (data) => api.post('/cuadrillas/', data),
+  update: (id, data) => api.put(`/cuadrillas/${id}`, data),
+  delete: (id) => api.delete(`/cuadrillas/${id}`),
+  autocomplete: (params = {}) => api.get('/cuadrillas/autocomplete', { params }),
+  stats: () => api.get('/cuadrillas/stats/summary'),
+  importExcel: (file) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return api.post('/cuadrillas/import-excel', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
 };
 
 export default api;
