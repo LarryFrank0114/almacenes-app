@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { itemService, warehouseService, movimientoService } from '../services/api';
 import { useAuth } from '../hooks/useAuth';
@@ -10,7 +10,7 @@ import {
   FiPlus, FiMinus, FiPackage, FiClock, FiTrash2, FiX,
   FiCalendar, FiFileText, FiTruck, FiUser, FiChevronLeft,
   FiChevronRight, FiRefreshCw, FiSearch, FiEye, FiDownload,
-  FiEdit2
+  FiEdit2, FiShield
 } from 'react-icons/fi';
 
 const PAGE_SIZE = 20;
@@ -40,6 +40,7 @@ export default function Movimientos() {
     numero_documento: '',
     proveedor: '',
     destino: '',
+    supervisor: '',          // ✅ NUEVO
     observacion: '',
   });
 
@@ -112,6 +113,17 @@ export default function Movimientos() {
   }, [currentPage, filtros]);
 
   // ============================================
+  // ✅ LISTA DE SUPERVISORES ÚNICOS (para autocomplete)
+  // ============================================
+  const supervisoresUnicos = useMemo(() => {
+    const set = new Set();
+    movimientos.forEach(m => {
+      if (m.supervisor && m.supervisor.trim()) set.add(m.supervisor.trim());
+    });
+    return Array.from(set).sort();
+  }, [movimientos]);
+
+  // ============================================
   // EXPORTAR A EXCEL
   // ============================================
   const exportToExcel = async () => {
@@ -140,7 +152,8 @@ export default function Movimientos() {
             'Fecha': mov.fecha,
             'N° Documento': mov.numero_documento || '—',
             'Proveedor': mov.proveedor || '—',
-            'Destino': mov.destino || '—',
+            'Destino (Capataz)': mov.destino || '—',
+            'Supervisor (Jefe de Frente)': mov.supervisor || '—',   // ✅ NUEVO
             'Observación': mov.observacion || '—',
             'Usuario': mov.usuario_email || '—',
             'Código Producto': det.item_codigo || '—',
@@ -192,18 +205,27 @@ export default function Movimientos() {
     e.preventDefault();
     if (!isAdmin()) return toast.error('Solo administradores');
     if (detalles.length === 0) return toast.error('Agrega al menos un producto');
-    if (formData.tipo === 'salida' && !formData.destino) return toast.error('Destino obligatorio');
+    if (formData.tipo === 'salida' && !formData.destino) return toast.error('Destino (Capataz) obligatorio');
 
     try {
       setSubmitting(true);
       const payload = {
         ...formData,
+        supervisor: formData.supervisor?.trim() || null,   // ✅ NUEVO
         usuario_email: user?.email || null,
         detalles: detalles.map(d => ({ item_id: d.item_id, cantidad: d.cantidad })),
       };
       await movimientoService.create(payload);
       toast.success('✅ Movimiento registrado');
-      setFormData({ tipo: 'entrada', fecha: getLocalDate(), numero_documento: '', proveedor: '', destino: '', observacion: '' });
+      setFormData({
+        tipo: 'entrada',
+        fecha: getLocalDate(),
+        numero_documento: '',
+        proveedor: '',
+        destino: '',
+        supervisor: '',
+        observacion: ''
+      });
       setDetalles([]);
       fetchInitialData();
       fetchMovimientos();
@@ -257,6 +279,7 @@ export default function Movimientos() {
       numero_documento: selectedMovimiento.numero_documento || '',
       proveedor: selectedMovimiento.proveedor || '',
       destino: selectedMovimiento.destino || '',
+      supervisor: selectedMovimiento.supervisor || '',   // ✅ NUEVO
       observacion: selectedMovimiento.observacion || '',
     });
 
@@ -344,6 +367,7 @@ export default function Movimientos() {
       setSubmitting(true);
       const payload = {
         ...editFormData,
+        supervisor: editFormData.supervisor?.trim() || null,   // ✅ NUEVO
         usuario_email: user?.email || null,
         // ✅ Solo enviar detalles si cambiaron
         ...(detallesCambiaron && {
@@ -448,10 +472,29 @@ export default function Movimientos() {
               </div>
             )}
             {formData.tipo === 'salida' && (
-              <div>
-                <label className="block text-xs text-gray-400 mb-1 flex items-center gap-1"><FiTruck className="w-3 h-3" /> Destino *</label>
-                <input type="text" placeholder="Obra / Área / Cliente" value={formData.destino} onChange={(e) => setFormData({ ...formData, destino: e.target.value })} className="input-glass w-full" required />
-              </div>
+              <>
+                <div>
+                  <label className="block text-xs text-gray-400 mb-1 flex items-center gap-1"><FiTruck className="w-3 h-3" /> Destino (Capataz) *</label>
+                  <input type="text" placeholder="Nombre del Capataz" value={formData.destino} onChange={(e) => setFormData({ ...formData, destino: e.target.value })} className="input-glass w-full" required />
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-400 mb-1 flex items-center gap-1"><FiShield className="w-3 h-3" /> Supervisor (Jefe de Frente)</label>
+                  <input
+                    type="text"
+                    list="supervisores-list"
+                    placeholder="Nombre del Jefe de Frente"
+                    value={formData.supervisor}
+                    onChange={(e) => setFormData({ ...formData, supervisor: e.target.value })}
+                    className="input-glass w-full"
+                  />
+                  <datalist id="supervisores-list">
+                    {supervisoresUnicos.map((s, i) => <option key={i} value={s} />)}
+                  </datalist>
+                  <p className="text-[10px] text-gray-500 mt-1">
+                    💡 Se autocompleta con supervisores ya usados. Puedes escribir uno nuevo.
+                  </p>
+                </div>
+              </>
             )}
             <div>
               <label className="block text-xs text-gray-400 mb-1">Observación</label>
@@ -551,7 +594,7 @@ export default function Movimientos() {
             </div>
             <div className="relative">
               <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
-              <input type="text" placeholder="Buscar por documento, proveedor, destino..." value={filtros.search} onChange={(e) => { setFiltros({ ...filtros, search: e.target.value }); setCurrentPage(1); }} className="input-glass w-full pl-10 text-sm" />
+              <input type="text" placeholder="Buscar por documento, proveedor, destino, supervisor..." value={filtros.search} onChange={(e) => { setFiltros({ ...filtros, search: e.target.value }); setCurrentPage(1); }} className="input-glass w-full pl-10 text-sm" />
             </div>
           </div>
           <div className="space-y-2 max-h-[500px] overflow-y-auto">
@@ -570,7 +613,8 @@ export default function Movimientos() {
                   <div className="text-xs text-gray-400 space-y-1">
                     {mov.numero_documento && <p className="flex items-center gap-1"><FiFileText className="w-3 h-3" /> {mov.numero_documento}</p>}
                     {mov.proveedor && <p className="flex items-center gap-1"><FiTruck className="w-3 h-3" /> {mov.proveedor}</p>}
-                    {mov.destino && <p className="flex items-center gap-1"><FiTruck className="w-3 h-3" /> {mov.destino}</p>}
+                    {mov.destino && <p className="flex items-center gap-1"><FiTruck className="w-3 h-3" /> Capataz: {mov.destino}</p>}
+                    {mov.supervisor && <p className="flex items-center gap-1 text-neon-cyan"><FiShield className="w-3 h-3" /> Sup: {mov.supervisor}</p>}
                     <p className="flex items-center gap-1 text-neon-blue"><FiPackage className="w-3 h-3" /> {mov.detalles?.length || 0} producto(s)</p>
                   </div>
                 </div>
@@ -634,7 +678,10 @@ export default function Movimientos() {
                 <div className="glass rounded-lg p-3"><p className="text-xs text-gray-400">Proveedor</p><p className="text-white font-medium">{selectedMovimiento.proveedor}</p></div>
               )}
               {selectedMovimiento.destino && (
-                <div className="glass rounded-lg p-3"><p className="text-xs text-gray-400">Destino</p><p className="text-white font-medium">{selectedMovimiento.destino}</p></div>
+                <div className="glass rounded-lg p-3"><p className="text-xs text-gray-400">Destino (Capataz)</p><p className="text-white font-medium">{selectedMovimiento.destino}</p></div>
+              )}
+              {selectedMovimiento.supervisor && (
+                <div className="glass rounded-lg p-3"><p className="text-xs text-gray-400 flex items-center gap-1"><FiShield className="w-3 h-3" /> Supervisor (Jefe de Frente)</p><p className="text-white font-medium">{selectedMovimiento.supervisor}</p></div>
               )}
               {selectedMovimiento.usuario_email && (
                 <div className="glass rounded-lg p-3 col-span-2"><p className="text-xs text-gray-400 flex items-center gap-1"><FiUser className="w-3 h-3" /> Registrado por</p><p className="text-white font-medium text-sm">{selectedMovimiento.usuario_email}</p></div>
@@ -694,10 +741,25 @@ export default function Movimientos() {
                 </div>
               )}
               {editFormData.tipo === 'salida' && (
-                <div>
-                  <label className="block text-xs text-gray-400 mb-1 flex items-center gap-1"><FiTruck className="w-3 h-3" /> Destino *</label>
-                  <input type="text" value={editFormData.destino} onChange={(e) => setEditFormData({ ...editFormData, destino: e.target.value })} className="input-glass w-full" required />
-                </div>
+                <>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1 flex items-center gap-1"><FiTruck className="w-3 h-3" /> Destino (Capataz) *</label>
+                    <input type="text" value={editFormData.destino} onChange={(e) => setEditFormData({ ...editFormData, destino: e.target.value })} className="input-glass w-full" required />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1 flex items-center gap-1"><FiShield className="w-3 h-3" /> Supervisor (Jefe de Frente)</label>
+                    <input
+                      type="text"
+                      list="supervisores-edit-list"
+                      value={editFormData.supervisor}
+                      onChange={(e) => setEditFormData({ ...editFormData, supervisor: e.target.value })}
+                      className="input-glass w-full"
+                    />
+                    <datalist id="supervisores-edit-list">
+                      {supervisoresUnicos.map((s, i) => <option key={i} value={s} />)}
+                    </datalist>
+                  </div>
+                </>
               )}
               <div>
                 <label className="block text-xs text-gray-400 mb-1">Observación</label>

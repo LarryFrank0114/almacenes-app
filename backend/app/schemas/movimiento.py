@@ -32,7 +32,8 @@ class MovimientoCreate(BaseModel):
     fecha: Optional[date] = None
     numero_documento: Optional[str] = None
     proveedor: Optional[str] = None
-    destino: Optional[str] = None
+    destino: Optional[str] = None       # Capataz
+    supervisor: Optional[str] = None    # ✅ NUEVO: Jefe de Frente
     observacion: Optional[str] = None
     usuario_email: Optional[str] = None
     detalles: List[MovimientoDetalleCreate]
@@ -45,6 +46,7 @@ class MovimientoResponse(BaseModel):
     numero_documento: Optional[str] = None
     proveedor: Optional[str] = None
     destino: Optional[str] = None
+    supervisor: Optional[str] = None    # ✅ NUEVO
     observacion: Optional[str] = None
     usuario_email: Optional[str] = None
     created_at: Optional[datetime] = None
@@ -53,8 +55,9 @@ class MovimientoResponse(BaseModel):
     class Config:
         from_attributes = True
 
+
 # ============================================
-# ACTUALIZACIÓN DE MOVIMIENTO (NUEVO)
+# ACTUALIZACIÓN DE MOVIMIENTO
 # ============================================
 class MovimientoUpdate(BaseModel):
     tipo: Optional[str] = None
@@ -62,6 +65,7 @@ class MovimientoUpdate(BaseModel):
     numero_documento: Optional[str] = None
     proveedor: Optional[str] = None
     destino: Optional[str] = None
+    supervisor: Optional[str] = None    # ✅ NUEVO
     observacion: Optional[str] = None
     usuario_email: Optional[str] = None
     detalles: Optional[List[MovimientoDetalleCreate]] = None

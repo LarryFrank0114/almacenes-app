@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request, UploadFile, File, Body
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import func
+from sqlalchemy import func, and_, or_
 from typing import List, Optional, Dict, Any
 from openpyxl import load_workbook
 import io
@@ -81,6 +81,86 @@ def parsear_stock(v):
 
 
 # ============================================
+# ✅ NUEVO: BÚSQUEDA MULTI-TÉRMINO
+# ============================================
+def parse_search_terms(search: str) -> List[str]:
+    """
+    Convierte una búsqueda en una lista de términos.
+    
+    Reglas:
+    - Se ignoran los asteriscos '*' (se eliminan)
+    - Se divide por espacios en blanco
+    - Se descartan términos vacíos
+    - Se limita a un máximo de 10 términos para evitar consultas enormes
+    
+    Ejemplos:
+        'TUB* PVC* 2"'  -> ['TUB', 'PVC', '2"']
+        'tub pvc 2'     -> ['tub', 'pvc', '2']
+        '  ***  '       -> []
+    """
+    if not search:
+        return []
+
+    # Quitar asteriscos y normalizar espacios
+    cleaned = search.replace("*", " ").strip()
+    if not cleaned:
+        return []
+
+    # Dividir por espacios (cualquier whitespace)
+    raw_terms = cleaned.split()
+
+    # Limpiar y filtrar
+    terms = []
+    seen = set()
+    for t in raw_terms:
+        t = t.strip()
+        if not t:
+            continue
+        # Evitar duplicados (case-insensitive)
+        key = t.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        terms.append(t)
+        if len(terms) >= 10:
+            break
+
+    return terms
+
+
+def apply_multi_term_search(query, search: str):
+    """
+    Aplica una búsqueda multi-término (AND) sobre Item.nombre e Item.codigo.
+    
+    Cada término debe aparecer en el nombre O en el código (case-insensitive).
+    Los términos se combinan con AND: todos deben coincidir.
+    
+    Ejemplo: 'TUB* PVC* 2"' -> 
+        (nombre ILIKE %TUB% OR codigo ILIKE %TUB%)
+        AND
+        (nombre ILIKE %PVC% OR codigo ILIKE %PVC%)
+        AND
+        (nombre ILIKE %2"% OR codigo ILIKE %2"%)
+    """
+    terms = parse_search_terms(search)
+    if not terms:
+        return query
+
+    # Construir una condición por término y combinarlas con AND
+    conditions = []
+    for term in terms:
+        pattern = f"%{term}%"
+        conditions.append(
+            or_(
+                Item.nombre.ilike(pattern),
+                Item.codigo.ilike(pattern)
+            )
+        )
+
+    return query.filter(and_(*conditions))
+
+
+# ============================================
 # ENDPOINTS EXISTENTES
 # ============================================
 @router.get("/")
@@ -94,18 +174,26 @@ def get_items(
     stock_max: Optional[int] = None,
     db: Session = Depends(get_db)
 ):
-    """Obtiene items con paginación."""
+    """
+    Obtiene items con paginación.
+    
+    ✅ Búsqueda multi-término: 'search' puede contener varios términos
+       separados por espacios. Los asteriscos '*' se ignoran.
+       Cada término debe coincidir (AND) en nombre o código.
+       Ej: 'TUB* PVC* 2"' encuentra productos que contengan
+       'TUB', 'PVC' y '2"' (en cualquier orden, en nombre o código).
+    """
     query = db.query(Item).options(joinedload(Item.almacen)).filter(Item.activo == True)
 
     if almacen_id:
         query = query.filter(Item.almacen_id == almacen_id)
     if categoria:
         query = query.filter(Item.categoria == categoria)
+
+    # ✅ Búsqueda multi-término (AND) con soporte para '*'
     if search:
-        query = query.filter(
-            (Item.nombre.ilike(f"%{search}%")) |
-            (Item.codigo.ilike(f"%{search}%"))
-        )
+        query = apply_multi_term_search(query, search)
+
     if stock_min is not None:
         query = query.filter(Item.stock >= stock_min)
     if stock_max is not None:

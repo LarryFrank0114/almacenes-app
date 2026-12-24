@@ -12,7 +12,8 @@ class Movimiento(Base):
     fecha = Column(Date, nullable=False, server_default=func.current_date())
     numero_documento = Column(String(100), nullable=True)
     proveedor = Column(String(200), nullable=True)  # Solo para entradas
-    destino = Column(String(200), nullable=True)     # Solo para salidas
+    destino = Column(String(200), nullable=True)     # Solo para salidas (Capataz)
+    supervisor = Column(String(200), nullable=True)  # ✅ NUEVO: Jefe de Frente que supervisa
     observacion = Column(Text, nullable=True)
     usuario_email = Column(String(200), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())

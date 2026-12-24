@@ -1,104 +1,108 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from sqlalchemy.orm import Session, joinedload
-from typing import Optional
+from sqlalchemy import func, or_
+from typing import Optional, List
 from datetime import date
-
 from ..core.database import get_db
-from ..models.item import Item
 from ..models.movimiento import Movimiento, MovimientoDetalle
+from ..models.item import Item
 from ..schemas.movimiento import (
     MovimientoCreate,
     MovimientoUpdate,
     MovimientoResponse,
-    MovimientoDetalleResponse
 )
+from ..utils.audit_helper import registrar_auditoria
 
 router = APIRouter(prefix="/movimientos", tags=["Movimientos"])
 
 
-@router.post("/", response_model=MovimientoResponse, status_code=status.HTTP_201_CREATED)
-def create_movimiento(movimiento: MovimientoCreate, db: Session = Depends(get_db)):
+# ============================================
+# HELPERS
+# ============================================
+def _serialize_movimiento(mov: Movimiento) -> dict:
+    """Serializa un Movimiento con sus detalles e item_nombre/item_codigo."""
+    return {
+        "id": mov.id,
+        "tipo": mov.tipo,
+        "fecha": mov.fecha,
+        "numero_documento": mov.numero_documento,
+        "proveedor": mov.proveedor,
+        "destino": mov.destino,
+        "supervisor": mov.supervisor,          # ✅ NUEVO
+        "observacion": mov.observacion,
+        "usuario_email": mov.usuario_email,
+        "created_at": mov.created_at,
+        "detalles": [
+            {
+                "id": d.id,
+                "item_id": d.item_id,
+                "cantidad": d.cantidad,
+                "stock_anterior": d.stock_anterior,
+                "stock_nuevo": d.stock_nuevo,
+                "item_nombre": d.item_nombre,
+                "item_codigo": d.item_codigo,
+            }
+            for d in (mov.detalles or [])
+        ],
+    }
+
+
+def _ajustar_stock(db: Session, item: Item, cantidad: float, tipo: str) -> tuple[float, float]:
     """
-    Registra un movimiento con N productos en una sola transacción.
-    Actualiza el stock de cada producto automáticamente.
-    Si algo falla, toda la operación se revierte (rollback).
+    Ajusta el stock de un item según el tipo de movimiento.
+    - entrada: suma
+    - salida: resta (valida stock suficiente)
+    Devuelve (stock_anterior, stock_nuevo).
     """
-    if movimiento.tipo not in ['entrada', 'salida']:
-        raise HTTPException(status_code=400, detail="Tipo debe ser 'entrada' o 'salida'")
-
-    if not movimiento.detalles or len(movimiento.detalles) == 0:
-        raise HTTPException(status_code=400, detail="Debe incluir al menos un producto")
-
-    try:
-        db_movimiento = Movimiento(
-            tipo=movimiento.tipo,
-            fecha=movimiento.fecha or date.today(),
-            numero_documento=movimiento.numero_documento,
-            proveedor=movimiento.proveedor if movimiento.tipo == 'entrada' else None,
-            destino=movimiento.destino if movimiento.tipo == 'salida' else None,
-            observacion=movimiento.observacion,
-            usuario_email=movimiento.usuario_email,
-        )
-        db.add(db_movimiento)
-        db.flush()
-
-        for detalle in movimiento.detalles:
-            db_item = db.query(Item).filter(Item.id == detalle.item_id).first()
-            if not db_item:
-                raise HTTPException(
-                    status_code=404,
-                    detail=f"Producto con ID {detalle.item_id} no encontrado"
-                )
-
-            cantidad_con_signo = detalle.cantidad if movimiento.tipo == 'entrada' else -detalle.cantidad
-            stock_anterior = db_item.stock or 0
-            stock_nuevo = stock_anterior + cantidad_con_signo
-
-            if stock_nuevo < 0:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Stock insuficiente para {db_item.nombre}. "
-                           f"Stock actual: {stock_anterior}, solicitado: {detalle.cantidad}"
-                )
-
-            db_item.stock = stock_nuevo
-
-            db_detalle = MovimientoDetalle(
-                movimiento_id=db_movimiento.id,
-                item_id=detalle.item_id,
-                cantidad=detalle.cantidad,
-                stock_anterior=stock_anterior,
-                stock_nuevo=stock_nuevo,
+    stock_anterior = float(item.stock or 0)
+    if tipo == "entrada":
+        stock_nuevo = stock_anterior + float(cantidad)
+    else:  # salida
+        stock_nuevo = stock_anterior - float(cantidad)
+        if stock_nuevo < 0:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Stock insuficiente para '{item.nombre}' (código {item.codigo}). "
+                       f"Disponible: {stock_anterior}, solicitado: {cantidad}"
             )
-            db.add(db_detalle)
-
-        db.commit()
-        db.refresh(db_movimiento)
-
-        db_movimiento = db.query(Movimiento).options(
-            joinedload(Movimiento.detalles).joinedload(MovimientoDetalle.item)
-        ).filter(Movimiento.id == db_movimiento.id).first()
-
-        return db_movimiento
-
-    except HTTPException:
-        db.rollback()
-        raise
-    except Exception as e:
-        db.rollback()
-        raise HTTPException(status_code=500, detail=f"Error al registrar movimiento: {str(e)}")
+    item.stock = stock_nuevo
+    return stock_anterior, stock_nuevo
 
 
+def _revertir_stock(db: Session, item: Item, cantidad: float, tipo: str) -> tuple[float, float]:
+    """
+    Revierte el efecto de un movimiento sobre el stock.
+    - Si era entrada: resta
+    - Si era salida: suma
+    Devuelve (stock_anterior, stock_nuevo).
+    """
+    stock_anterior = float(item.stock or 0)
+    if tipo == "entrada":
+        stock_nuevo = stock_anterior - float(cantidad)
+    else:  # salida
+        stock_nuevo = stock_anterior + float(cantidad)
+    item.stock = stock_nuevo
+    return stock_anterior, stock_nuevo
+
+
+# ============================================
+# LISTAR MOVIMIENTOS
+# ============================================
 @router.get("/")
 def get_movimientos(
     skip: int = 0,
-    limit: int = 50,
+    limit: int = 20,
     tipo: Optional[str] = None,
     fecha_desde: Optional[date] = None,
     fecha_hasta: Optional[date] = None,
     search: Optional[str] = None,
-    db: Session = Depends(get_db)
+    supervisor: Optional[str] = None,       # ✅ NUEVO filtro opcional
+    db: Session = Depends(get_db),
 ):
+    """
+    Lista movimientos con paginación y filtros.
+    ✅ Nuevo filtro opcional por `supervisor`.
+    """
     query = db.query(Movimiento).options(
         joinedload(Movimiento.detalles).joinedload(MovimientoDetalle.item)
     )
@@ -109,144 +113,262 @@ def get_movimientos(
         query = query.filter(Movimiento.fecha >= fecha_desde)
     if fecha_hasta:
         query = query.filter(Movimiento.fecha <= fecha_hasta)
+    if supervisor:
+        query = query.filter(Movimiento.supervisor.ilike(f"%{supervisor}%"))
     if search:
+        pattern = f"%{search}%"
         query = query.filter(
-            (Movimiento.numero_documento.ilike(f"%{search}%")) |
-            (Movimiento.proveedor.ilike(f"%{search}%")) |
-            (Movimiento.destino.ilike(f"%{search}%")) |
-            (Movimiento.observacion.ilike(f"%{search}%"))
+            or_(
+                Movimiento.numero_documento.ilike(pattern),
+                Movimiento.proveedor.ilike(pattern),
+                Movimiento.destino.ilike(pattern),
+                Movimiento.supervisor.ilike(pattern),   # ✅ NUEVO
+                Movimiento.observacion.ilike(pattern),
+            )
         )
 
     total = query.count()
-    movimientos = query.order_by(Movimiento.fecha.desc(), Movimiento.id.desc()).offset(skip).limit(limit).all()
+    movs = (
+        query.order_by(Movimiento.fecha.desc(), Movimiento.id.desc())
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
 
     return {
-        "data": [MovimientoResponse.model_validate(m) for m in movimientos],
+        "data": [_serialize_movimiento(m) for m in movs],
         "total": total,
         "skip": skip,
         "limit": limit,
-        "pages": (total + limit - 1) // limit
+        "pages": (total + limit - 1) // limit if limit else 1,
     }
 
 
-@router.get("/{movimiento_id}", response_model=MovimientoResponse)
+# ============================================
+# OBTENER UN MOVIMIENTO
+# ============================================
+@router.get("/{movimiento_id}")
 def get_movimiento(movimiento_id: int, db: Session = Depends(get_db)):
-    movimiento = db.query(Movimiento).options(
-        joinedload(Movimiento.detalles).joinedload(MovimientoDetalle.item)
-    ).filter(Movimiento.id == movimiento_id).first()
-
-    if not movimiento:
+    mov = (
+        db.query(Movimiento)
+        .options(joinedload(Movimiento.detalles).joinedload(MovimientoDetalle.item))
+        .filter(Movimiento.id == movimiento_id)
+        .first()
+    )
+    if not mov:
         raise HTTPException(status_code=404, detail="Movimiento no encontrado")
+    return _serialize_movimiento(mov)
 
-    return movimiento
 
-
-@router.put("/{movimiento_id}", response_model=MovimientoResponse)
-def update_movimiento(
-    movimiento_id: int,
-    movimiento_update: MovimientoUpdate,
-    db: Session = Depends(get_db)
+# ============================================
+# CREAR MOVIMIENTO
+# ============================================
+@router.post("/", status_code=status.HTTP_201_CREATED)
+def create_movimiento(
+    payload: MovimientoCreate,
+    request: Request,
+    db: Session = Depends(get_db),
 ):
     """
-    Actualiza un movimiento existente.
-    - Si NO se envían detalles, solo actualiza campos generales (fecha, documento, etc.)
-      y NO toca el stock.
-    - Si SÍ se envían detalles, revierte el stock anterior y aplica el nuevo.
+    Crea un movimiento con N detalles.
+    ✅ Acepta `supervisor` (Jefe de Frente).
     """
-    db_movimiento = db.query(Movimiento).options(
-        joinedload(Movimiento.detalles)
-    ).filter(Movimiento.id == movimiento_id).first()
+    if not payload.detalles:
+        raise HTTPException(status_code=400, detail="Debe incluir al menos un producto")
 
-    if not db_movimiento:
-        raise HTTPException(status_code=404, detail="Movimiento no encontrado")
+    if payload.tipo not in ("entrada", "salida"):
+        raise HTTPException(status_code=400, detail="Tipo debe ser 'entrada' o 'salida'")
+
+    if payload.tipo == "salida" and not payload.destino:
+        raise HTTPException(status_code=400, detail="Destino (Capataz) es obligatorio en salidas")
+
+    # Validar que no haya items duplicados en el payload
+    item_ids = [d.item_id for d in payload.detalles]
+    if len(item_ids) != len(set(item_ids)):
+        raise HTTPException(status_code=400, detail="Hay productos duplicados en el movimiento")
 
     try:
-        update_data = movimiento_update.model_dump(exclude_unset=True)
+        # 1) Crear cabecera
+        mov = Movimiento(
+            tipo=payload.tipo,
+            fecha=payload.fecha or date.today(),
+            numero_documento=payload.numero_documento,
+            proveedor=payload.proveedor,
+            destino=payload.destino,
+            supervisor=payload.supervisor,      # ✅ NUEVO
+            observacion=payload.observacion,
+            usuario_email=payload.usuario_email,
+        )
+        db.add(mov)
+        db.flush()  # para obtener mov.id
 
-        # ✅ Detectar si se están enviando detalles
-        detalles_enviados = movimiento_update.detalles
-        hay_cambio_detalles = detalles_enviados is not None and len(detalles_enviados) > 0
-
-        # ✅ Solo revertir stock si hay detalles nuevos que aplicar
-        if hay_cambio_detalles:
-            for detalle in db_movimiento.detalles:
-                db_item = db.query(Item).filter(Item.id == detalle.item_id).first()
-                if db_item:
-                    if db_movimiento.tipo == 'entrada':
-                        db_item.stock = (db_item.stock or 0) - detalle.cantidad
-                    else:
-                        db_item.stock = (db_item.stock or 0) + detalle.cantidad
-
-            # ✅ CRÍTICO: Forzar flush para que el stock revertido se persista en la sesión
-            db.flush()
-
-        # Actualizar tipo
-        if 'tipo' in update_data:
-            if update_data['tipo'] not in ['entrada', 'salida']:
-                raise HTTPException(status_code=400, detail="Tipo debe ser 'entrada' o 'salida'")
-            db_movimiento.tipo = update_data['tipo']
-
-        # Limpiar campos según tipo
-        tipo_final = update_data.get('tipo', db_movimiento.tipo)
-        if tipo_final == 'entrada':
-            db_movimiento.proveedor = update_data.get('proveedor', db_movimiento.proveedor)
-            db_movimiento.destino = None
-        elif tipo_final == 'salida':
-            db_movimiento.destino = update_data.get('destino', db_movimiento.destino)
-            db_movimiento.proveedor = None
-
-        if 'fecha' in update_data:
-            db_movimiento.fecha = update_data['fecha']
-        if 'numero_documento' in update_data:
-            db_movimiento.numero_documento = update_data['numero_documento']
-        if 'observacion' in update_data:
-            db_movimiento.observacion = update_data['observacion']
-        if 'usuario_email' in update_data:
-            db_movimiento.usuario_email = update_data['usuario_email']
-
-        # ✅ Solo aplicar nuevos detalles si se enviaron
-        if hay_cambio_detalles:
-            # Borrar detalles viejos
-            for detalle in db_movimiento.detalles:
-                db.delete(detalle)
-            db.flush()
-
-            # Crear nuevos detalles y aplicar stock
-            for detalle_new in detalles_enviados:
-                db_item = db.query(Item).filter(Item.id == detalle_new.item_id).first()
-                if not db_item:
-                    raise HTTPException(status_code=404, detail=f"Producto ID {detalle_new.item_id} no encontrado")
-
-                cantidad_con_signo = detalle_new.cantidad if db_movimiento.tipo == 'entrada' else -detalle_new.cantidad
-                stock_anterior = db_item.stock or 0
-                stock_nuevo = stock_anterior + cantidad_con_signo
-
-                if stock_nuevo < 0:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Stock insuficiente para {db_item.nombre}. "
-                               f"Actual: {stock_anterior}, solicitado: {detalle_new.cantidad}"
-                    )
-
-                db_item.stock = stock_nuevo
-
-                db_detalle = MovimientoDetalle(
-                    movimiento_id=db_movimiento.id,
-                    item_id=detalle_new.item_id,
-                    cantidad=detalle_new.cantidad,
-                    stock_anterior=stock_anterior,
-                    stock_nuevo=stock_nuevo,
+        # 2) Procesar cada detalle y ajustar stock
+        for det in payload.detalles:
+            if det.cantidad is None or det.cantidad <= 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Cantidad inválida para item_id {det.item_id}"
                 )
-                db.add(db_detalle)
+
+            item = db.query(Item).filter(Item.id == det.item_id, Item.activo == True).first()
+            if not item:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Producto no encontrado (item_id {det.item_id})"
+                )
+
+            stock_ant, stock_nue = _ajustar_stock(db, item, det.cantidad, payload.tipo)
+
+            db.add(MovimientoDetalle(
+                movimiento_id=mov.id,
+                item_id=det.item_id,
+                cantidad=det.cantidad,
+                stock_anterior=stock_ant,
+                stock_nuevo=stock_nue,
+            ))
 
         db.commit()
-        db.refresh(db_movimiento)
+        db.refresh(mov)
 
-        db_movimiento = db.query(Movimiento).options(
-            joinedload(Movimiento.detalles).joinedload(MovimientoDetalle.item)
-        ).filter(Movimiento.id == movimiento_id).first()
+        registrar_auditoria(
+            db=db,
+            accion="crear",
+            tabla="movimientos",
+            registro_id=mov.id,
+            campo=None,
+            valor_anterior=None,
+            valor_nuevo=f"Movimiento {mov.tipo} #{mov.id} con {len(payload.detalles)} producto(s)",
+            usuario_email=payload.usuario_email,
+            request=request,
+        )
 
-        return db_movimiento
+        # Recargar con relaciones para devolver detalle completo
+        mov = (
+            db.query(Movimiento)
+            .options(joinedload(Movimiento.detalles).joinedload(MovimientoDetalle.item))
+            .filter(Movimiento.id == mov.id)
+            .first()
+        )
+        return _serialize_movimiento(mov)
+
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Error al crear movimiento: {str(e)}")
+
+
+# ============================================
+# ACTUALIZAR MOVIMIENTO
+# ============================================
+@router.put("/{movimiento_id}")
+def update_movimiento(
+    movimiento_id: int,
+    payload: MovimientoUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """
+    Actualiza un movimiento.
+    - Si `detalles` viene en el payload, se recalcula el stock:
+        1) se revierte el efecto del movimiento original
+        2) se aplica el efecto de los nuevos detalles
+    - Si `detalles` NO viene, solo se actualizan los campos de cabecera
+      (incluido `supervisor`) y NO se toca el stock.
+    """
+    mov = (
+        db.query(Movimiento)
+        .options(joinedload(Movimiento.detalles).joinedload(MovimientoDetalle.item))
+        .filter(Movimiento.id == movimiento_id)
+        .first()
+    )
+    if not mov:
+        raise HTTPException(status_code=404, detail="Movimiento no encontrado")
+
+    update_data = payload.model_dump(exclude_unset=True)
+    detalles_nuevos = update_data.pop("detalles", None)
+
+    # Validar tipo si viene
+    if "tipo" in update_data and update_data["tipo"] not in ("entrada", "salida"):
+        raise HTTPException(status_code=400, detail="Tipo debe ser 'entrada' o 'salida'")
+
+    try:
+        tipo_original = mov.tipo
+
+        # 1) Actualizar cabecera (incluye supervisor si viene)
+        for field, value in update_data.items():
+            setattr(mov, field, value)
+
+        # 2) Si vienen detalles, recalcular stock
+        if detalles_nuevos is not None:
+            if len(detalles_nuevos) == 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Si envías detalles, debe haber al menos uno. "
+                           "Para eliminar el movimiento usa DELETE."
+                )
+
+            # Validar duplicados
+            ids_nuevos = [d.item_id for d in detalles_nuevos]
+            if len(ids_nuevos) != len(set(ids_nuevos)):
+                raise HTTPException(status_code=400, detail="Productos duplicados en detalles")
+
+            # 2a) Revertir stock del movimiento original
+            for det_viejo in list(mov.detalles):
+                item = db.query(Item).filter(Item.id == det_viejo.item_id).first()
+                if item:
+                    _revertir_stock(db, item, det_viejo.cantidad, tipo_original)
+
+            # 2b) Eliminar detalles viejos
+            for det_viejo in list(mov.detalles):
+                db.delete(det_viejo)
+            db.flush()
+
+            # 2c) Aplicar nuevos detalles con el tipo (posiblemente actualizado)
+            tipo_final = mov.tipo
+            for det in detalles_nuevos:
+                if det.cantidad is None or det.cantidad <= 0:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Cantidad inválida para item_id {det.item_id}"
+                    )
+                item = db.query(Item).filter(Item.id == det.item_id, Item.activo == True).first()
+                if not item:
+                    raise HTTPException(
+                        status_code=404,
+                        detail=f"Producto no encontrado (item_id {det.item_id})"
+                    )
+                stock_ant, stock_nue = _ajustar_stock(db, item, det.cantidad, tipo_final)
+                db.add(MovimientoDetalle(
+                    movimiento_id=mov.id,
+                    item_id=det.item_id,
+                    cantidad=det.cantidad,
+                    stock_anterior=stock_ant,
+                    stock_nuevo=stock_nue,
+                ))
+
+        db.commit()
+
+        registrar_auditoria(
+            db=db,
+            accion="editar",
+            tabla="movimientos",
+            registro_id=mov.id,
+            campo=None,
+            valor_anterior=None,
+            valor_nuevo=f"Movimiento #{mov.id} actualizado",
+            usuario_email=update_data.get("usuario_email"),
+            request=request,
+        )
+
+        mov = (
+            db.query(Movimiento)
+            .options(joinedload(Movimiento.detalles).joinedload(MovimientoDetalle.item))
+            .filter(Movimiento.id == mov.id)
+            .first()
+        )
+        return _serialize_movimiento(mov)
 
     except HTTPException:
         db.rollback()
@@ -256,27 +378,51 @@ def update_movimiento(
         raise HTTPException(status_code=500, detail=f"Error al actualizar movimiento: {str(e)}")
 
 
+# ============================================
+# ELIMINAR MOVIMIENTO (revierte stock)
+# ============================================
 @router.delete("/{movimiento_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_movimiento(movimiento_id: int, db: Session = Depends(get_db)):
-    movimiento = db.query(Movimiento).options(
-        joinedload(Movimiento.detalles)
-    ).filter(Movimiento.id == movimiento_id).first()
-
-    if not movimiento:
+def delete_movimiento(
+    movimiento_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    mov = (
+        db.query(Movimiento)
+        .options(joinedload(Movimiento.detalles))
+        .filter(Movimiento.id == movimiento_id)
+        .first()
+    )
+    if not mov:
         raise HTTPException(status_code=404, detail="Movimiento no encontrado")
 
     try:
-        for detalle in movimiento.detalles:
-            db_item = db.query(Item).filter(Item.id == detalle.item_id).first()
-            if db_item:
-                if movimiento.tipo == 'entrada':
-                    db_item.stock = (db_item.stock or 0) - detalle.cantidad
-                else:
-                    db_item.stock = (db_item.stock or 0) + detalle.cantidad
+        # Revertir stock de cada detalle
+        for det in list(mov.detalles):
+            item = db.query(Item).filter(Item.id == det.item_id).first()
+            if item:
+                _revertir_stock(db, item, det.cantidad, mov.tipo)
 
-        db.delete(movimiento)
+        db.delete(mov)
         db.commit()
+
+        registrar_auditoria(
+            db=db,
+            accion="eliminar",
+            tabla="movimientos",
+            registro_id=movimiento_id,
+            campo=None,
+            valor_anterior=f"Movimiento {mov.tipo} #{movimiento_id}",
+            valor_nuevo=None,
+            usuario_email=None,
+            request=request,
+        )
+
         return None
+
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"Error al eliminar: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error al eliminar movimiento: {str(e)}")
